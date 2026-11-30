@@ -263,6 +263,19 @@ function updateVersionText() {
       el.textContent = `v${v.version}`;
     }
   });
+  // About: the exact build, with the commit linked to that code on GitHub.
+  const about = document.getElementById('about-build');
+  if (about) {
+    const commit = String(v.build_commit || '');
+    const base = commit.replace(/-dirty$/, '');
+    const dirty = commit.endsWith('-dirty');
+    const parts = [`Build #${escapeHtml(String(v.build_number))}`];
+    if (/^[0-9a-f]{7,40}$/.test(base)) {
+      parts.push(`<a href="https://github.com/Woofson/remote/commit/${base}" target="_blank" rel="noopener noreferrer" title="${dirty ? 'Built from this code plus changes that are not pushed yet' : 'This exact code on GitHub'}">${escapeHtml(commit)}</a>`);
+    }
+    parts.push(`built ${escapeHtml(String(v.build_timestamp || '').replace(/:\d\d UTC$/, ' UTC'))}`);
+    about.innerHTML = parts.join(' · ');
+  }
 }
 
 // ================= Authentication =================
