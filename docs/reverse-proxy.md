@@ -8,6 +8,8 @@ Remote works behind Nginx, Caddy, Traefik, HAProxy and Cloudflare Tunnel, at its
 - **Nothing else for idle sessions.** Remote sends a small ping on every open session every 25 seconds, so proxy idle limits (Nginx 60 s, Cloudflare 100 s, HAProxy `timeout tunnel`) do not close quiet terminals. If a remote desktop (RDP or VNC) is dropped anyway, the browser reconnects it up to three times; the desktop keeps running on the other side.
 - **Large uploads.** If you upload big files, raise the proxy's body size limit (Nginx `client_max_body_size`). Remote's own limit is `max_upload_size_mb` in `config.toml`.
 
+Leave Remote's own https (`[tls] mode`) off behind a proxy; the proxy does https. See [https.md](https.md) for using Remote without a proxy.
+
 ## Settings in `config.toml`
 
 ```toml

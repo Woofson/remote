@@ -120,8 +120,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     remoted::server::spawn_background(&app_state);
     let router = create_router(app_state);
 
+    // Built-in HTTPS (#41), off unless set in config.toml.
+    let tls = remoted::tls::prepare(&config.tls, Path::new(&config.server.data_dir), &config.server.bind_address)
+        .map_err(|e| format!("HTTPS: {e}"))?
+        .map(Arc::new);
     let listener = tokio::net::TcpListener::bind(&config.server.bind_address).await?;
-    info!("Remote Server listening on http://{}", config.server.bind_address);
+    info!(
+        "Remote Server listening on {}://{}",
+        if tls.is_some() { "https" } else { "http" },
+        config.server.bind_address
+    );
 
     // Serve under `base_path` too (works whether or not the proxy strips it), and pass
     // the peer address on so the real client IP can be worked out behind a proxy.
@@ -130,6 +138,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         info!("Also answering under the sub-path {}/", base);
     }
     let app = tower::Layer::layer(&axum::middleware::from_fn_with_state(base, remoted::server::strip_base_path), router);
+    if let Some(tls) = tls {
+        info!("HTTPS: plain http on the same port is sent on to https");
+        tls.spawn_refresh();
+        remoted::tls::serve_service(listener, tls, app).await?;
+        return Ok(());
+    }
     axum::serve(
         listener,
         axum::ServiceExt::<axum::extract::Request>::into_make_service_with_connect_info::<std::net::SocketAddr>(app),

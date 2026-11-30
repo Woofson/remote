@@ -6,6 +6,7 @@ pub mod protocols;
 pub mod recording;
 pub mod secrets;
 pub mod themes;
+pub mod tls;
 pub mod server;
 pub mod transfer;
 

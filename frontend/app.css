@@ -2190,6 +2190,9 @@ kbd {
   gap: 10px;
 }
 
+.ui-dialog-link { display: inline-block; margin-top: 8px; font-size: 12px; color: var(--woofson-accent, #f59e0b); }
+.conn-link-row { display: flex; gap: 6px; align-items: center; }
+.conn-link-row .form-input { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 11px; }
 .ui-dialog-message {
   margin: 0;
   font-size: 13px;

@@ -1598,7 +1598,7 @@ function setupDirectory() {
       }
       const id = btn.dataset.id;
       if (btn.dataset.dirAction === 'connect') connectToTarget(id);
-      if (btn.dataset.dirAction === 'link') copyTextToClipboard(connectionLink(id));
+      if (btn.dataset.dirAction === 'link') showConnectionLink(id);
       if (btn.dataset.dirAction === 'wake') wakeConnection(id);
       if (btn.dataset.dirAction === 'power') openVmPowerMenu(btn, id);
       if (btn.dataset.dirAction === 'edit') openEditConnectionModal(id);
@@ -1722,6 +1722,7 @@ function openAddConnectionModal() {
   document.getElementById('connection-edit-title').textContent = 'New Connection Target';
   fillWakeFields({});
   prepareVmFields(null);
+  document.getElementById('group-conn-link').style.display = 'none';
   document.getElementById('conn-id').value = '';
   document.getElementById('conn-name').value = '';
   document.getElementById('conn-protocol').value = 'ssh';
@@ -1852,6 +1853,8 @@ function openEditConnectionModal(id) {
   if (audio) audio.checked = !!settings.enable_audio;
   fillWakeFields(settings);
   prepareVmFields(settings.vm || null);
+  document.getElementById('group-conn-link').style.display = '';
+  document.getElementById('conn-direct-link').value = connectionLink(c.id);
 
   onProtocolChanged({ keepPort: true });
   document.getElementById('connection-edit-modal').style.display = 'flex';
@@ -2231,6 +2234,18 @@ const CONNECT_HASH_RE = /^#connect=([A-Za-z0-9-]{1,64})$/;
 
 function connectionLink(id) {
   return `${location.origin}${location.pathname}#connect=${encodeURIComponent(id)}`;
+}
+
+/** Show a connection's direct link, selected, with Copy (and as a real link). */
+function showConnectionLink(id) {
+  const c = (state.connections || []).find((x) => x.id === id);
+  const link = connectionLink(id);
+  uiCopyDialog('Direct link', `Opens ${c ? c.name : 'this connection'} directly, for bookmarks and shortcuts. Whoever opens it still signs in and needs access to the connection.`, link, link);
+}
+
+function copyEditorLink() {
+  const input = document.getElementById('conn-direct-link');
+  copyTextToClipboard(input.value, input);
 }
 
 /** Take a connect link from the address bar and keep it until the user is in. */
@@ -6225,6 +6240,14 @@ async function loadServerPage() {
   } else {
     items.push(item('', 'Email is set up and every local account has an address.'));
   }
+  const tls = st.tls || { mode: 'off' };
+  if (tls.mode === 'off') {
+    items.push(item(location.protocol === 'https:' ? '' : 'warn', location.protocol === 'https:'
+      ? 'Remote itself serves plain http; https comes from the reverse proxy in front of it.'
+      : 'Remote is opened over plain http. Browsers then block the clipboard and the microphone. Turn on https in <code>config.toml</code> (<code>[tls] mode = "self-signed"</code>) or use a reverse proxy with https.'));
+  } else {
+    items.push(item('', `HTTPS with ${tls.mode === 'self-signed' ? 'a self-signed certificate' : `the certificate in <code>${escapeHtml(tls.cert_file)}</code>`}, valid until ${escapeHtml(tls.expires || '?')}. Fingerprint (SHA-256), to compare with the browser warning: <code class="vm-fp">${escapeHtml(tls.fingerprint)}</code>${tls.names && tls.names.length ? `. Names: ${tls.names.map(escapeHtml).join(', ')}` : ''}.`));
+  }
   if (st.admin_must_change) items.push(item('warn', 'The built-in <code>admin</code> account must still choose its own password.'));
   if (st.admin_note_present) items.push(item('warn', 'The first-login note <code>initial_admin_credentials.txt</code> still exists in the data folder.'));
   items.push(item(s.auth.default_role === 'admin' ? 'bad' : '', `New single sign-on users get the role <strong>${escapeHtml(s.auth.default_role)}</strong>.`));
@@ -7198,7 +7221,7 @@ function setupUiDialog() {
   makeDraggable(box, header);
 }
 
-function openUiDialog({ title, message = '', mode = 'confirm', value = '', placeholder = '', okText = 'OK', cancelText = 'Cancel', danger = false }) {
+function openUiDialog({ title, message = '', mode = 'confirm', value = '', placeholder = '', okText = 'OK', cancelText = 'Cancel', danger = false, link = '' }) {
   setupUiDialog();
   if (uiDialogResolve) closeUiDialog(null);
 
@@ -7223,6 +7246,10 @@ function openUiDialog({ title, message = '', mode = 'confirm', value = '', place
     input.value = hasInput ? value : '';
     input.placeholder = placeholder;
     input.readOnly = mode === 'copy';
+    // A real link as well: right click > copy link address works without https.
+    const linkEl = document.getElementById('ui-dialog-link');
+    linkEl.style.display = link ? '' : 'none';
+    linkEl.href = link || '#';
 
     ok.textContent = okText;
     ok.className = danger ? 'btn btn-danger' : 'btn btn-accent';
@@ -7250,8 +7277,11 @@ function uiDialogAccept() {
     input.value = '';
     closeUiDialog(value);
   } else if (uiDialogMode === 'copy') {
-    copyTextToClipboard(uiDialogCopyValue, input);
-    closeUiDialog(true);
+    // Close only once it is copied; otherwise the text stays selected for Ctrl+C.
+    copyTextToClipboard(uiDialogCopyValue, input, (ok) => {
+      if (ok) closeUiDialog(true);
+      else input.select();
+    });
   } else {
     closeUiDialog(true);
   }
@@ -7284,31 +7314,48 @@ async function uiPassword(message, { title = 'Password', okText = 'OK' } = {}) {
   return typeof r === 'string' ? r : null;
 }
 
-/** Shows a value in a read-only field with a Copy button. */
-function uiCopyDialog(title, message, value) {
-  return openUiDialog({ title, message, mode: 'copy', value, okText: 'Copy', cancelText: 'Close' });
+/** Shows a value in a read-only field with a Copy button (and as a real link when given). */
+function uiCopyDialog(title, message, value, link = '') {
+  return openUiDialog({ title, message, mode: 'copy', value, okText: 'Copy', cancelText: 'Close', link });
 }
 
-function copyTextToClipboard(text, fallbackInput) {
-  const done = () => showToast('Copied to clipboard', 'success');
+/** Copy text; onResult(true/false) tells whether it worked. */
+function copyTextToClipboard(text, fallbackInput, onResult) {
+  const done = (ok) => {
+    if (ok) showToast('Copied to clipboard', 'success');
+    else showToast('Copy failed: select the text and press Ctrl+C', 'warning');
+    if (onResult) onResult(ok);
+  };
   if (navigator.clipboard && window.isSecureContext) {
-    navigator.clipboard.writeText(text).then(done).catch(() => legacyCopy(text, fallbackInput, done));
+    navigator.clipboard.writeText(text).then(() => done(true)).catch(() => done(legacyCopy(text, fallbackInput)));
   } else {
-    legacyCopy(text, fallbackInput, done);
+    done(legacyCopy(text, fallbackInput));
   }
 }
 
-function legacyCopy(text, input, done) {
+/** Copy through a selected text field (works without https in most browsers). */
+function legacyCopy(text, input) {
+  let temp = null;
   try {
-    if (input) {
-      input.select();
+    let field = input;
+    if (!field || field.value !== text) {
+      temp = document.createElement('textarea');
+      temp.value = text;
+      temp.setAttribute('readonly', '');
+      temp.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;';
+      document.body.appendChild(temp);
+      field = temp;
     }
-    if (document.execCommand('copy')) {
-      done();
-      return;
-    }
-  } catch (e) {}
-  showToast('Copy failed: select the text and press Ctrl+C', 'warning');
+    field.focus();
+    field.select();
+    field.setSelectionRange(0, text.length);
+    return document.execCommand('copy');
+  } catch (e) {
+    return false;
+  } finally {
+    if (temp) temp.remove();
+    if (input) input.select();
+  }
 }
 
 function formatBytes(bytes, decimals = 2) {

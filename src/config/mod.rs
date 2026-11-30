@@ -18,6 +18,27 @@ pub struct AppConfig {
     pub logging: LoggingConfig,
     #[serde(default)]
     pub recording: RecordingConfig,
+    #[serde(default)]
+    pub tls: TlsConfig,
+}
+
+/// Built-in HTTPS (#41).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TlsConfig {
+    /// "off" (default), "self-signed" or "files".
+    pub mode: String,
+    /// For "files": PEM certificate (with its chain) and private key.
+    pub cert_file: String,
+    pub key_file: String,
+    /// For "self-signed": extra names and addresses the certificate should cover.
+    pub names: Vec<String>,
+}
+
+impl Default for TlsConfig {
+    fn default() -> Self {
+        Self { mode: "off".into(), cert_file: String::new(), key_file: String::new(), names: Vec::new() }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -232,6 +253,7 @@ impl Default for AppConfig {
             clipboard: ClipboardConfig::default(),
             logging: LoggingConfig::default(),
             recording: RecordingConfig::default(),
+            tls: TlsConfig::default(),
         }
     }
 }

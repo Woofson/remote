@@ -2521,6 +2521,7 @@ pub async fn api_get_settings(
                 .filter(|u| u.is_active && u.auth_provider == "local" && u.email.as_deref().map(|e| !e.trim().is_empty()) != Some(true))
                 .map(|u| u.username).collect::<Vec<_>>(),
             "require_2fa_roles": state.policy.read().require_2fa_roles.clone(),
+            "tls": crate::tls::info(),
         },
         "auth": {
             "allow_local_login": cfg.auth.allow_local_login,

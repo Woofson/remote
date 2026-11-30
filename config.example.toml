@@ -17,6 +17,20 @@ base_path = ""
 # attempt brake, and for header sign-in. Example: ["127.0.0.1", "172.16.0.0/12"]
 trusted_proxies = []
 
+[tls]
+# Built-in HTTPS. Browsers only allow the clipboard and the microphone over https.
+#   "off"          plain http (default; use this behind a reverse proxy that does https)
+#   "self-signed"  Remote makes its own certificate in <data_dir>/tls and renews it;
+#                  browsers warn once per device, compare the fingerprint in Admin > Server
+#   "files"        your own certificate: cert_file (PEM, with chain) and key_file (PEM)
+# Plain http on the same port is redirected to https.
+mode = "off"
+cert_file = ""
+key_file = ""
+# Extra names or addresses for the self-signed certificate (this computer's name, its
+# main address and localhost are always included). Example: ["remote.home.lan", "10.0.0.5"]
+names = []
+
 [storage]
 # Files folder: shared with RDP sessions as \\tsclient\Files and browsable in the web UI
 staging_dir = "./data/staging"
