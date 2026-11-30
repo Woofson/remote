@@ -366,6 +366,8 @@ impl Database {
         let _ = conn.execute("ALTER TABLE groups ADD COLUMN directory_group TEXT;", []);
         // Virtual machines (#9): an assignment may allow starting and stopping the linked VM.
         let _ = conn.execute("ALTER TABLE connection_permissions ADD COLUMN can_power INTEGER NOT NULL DEFAULT 0;", []);
+        // Home page (#10): users may arrange their own tiles unless an admin switches it off.
+        let _ = conn.execute("ALTER TABLE users ADD COLUMN can_customize INTEGER NOT NULL DEFAULT 1;", []);
         conn.execute_batch(recordings::SCHEMA)?;
         conn.execute_batch(login_states::SCHEMA)?;
         conn.execute_batch(trusted_devices::SCHEMA)?;
@@ -536,6 +538,28 @@ impl Database {
     }
 
     /// IDs of users who have 2FA turned on.
+    /// May this user customise their Home page (#10)? On unless an admin switched it off.
+    pub fn can_customize(&self, user_id: &str) -> bool {
+        self.conn
+            .lock()
+            .query_row("SELECT can_customize FROM users WHERE id = ?1", params![user_id], |r| r.get::<_, i64>(0))
+            .map(|v| v != 0)
+            .unwrap_or(true)
+    }
+
+    pub fn set_can_customize(&self, user_id: &str, on: bool) -> SqlResult<()> {
+        self.conn.lock().execute("UPDATE users SET can_customize = ?1 WHERE id = ?2", params![on as i64, user_id])?;
+        Ok(())
+    }
+
+    /// Users who may not customise their Home page.
+    pub fn users_without_customize(&self) -> SqlResult<std::collections::HashSet<String>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare("SELECT id FROM users WHERE can_customize = 0")?;
+        let ids = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<SqlResult<_>>()?;
+        Ok(ids)
+    }
+
     pub fn two_factor_user_ids(&self) -> SqlResult<std::collections::HashSet<String>> {
         let conn = self.conn.lock();
         let mut stmt = conn.prepare("SELECT user_id FROM user_security WHERE totp_secret_enc IS NOT NULL")?;

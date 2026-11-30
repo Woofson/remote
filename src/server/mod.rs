@@ -524,6 +524,7 @@ pub async fn api_me(
     body["can_change_password"] = json!(can_change_password);
     body["two_factor_enabled"] = json!(two_factor);
     body["two_factor_setup_required"] = json!(setup_required);
+    body["can_customize"] = json!(state.db.can_customize(&claims.sub));
     // Lets a fresh page show the lock screen straight away, before anything else.
     body["locked"] = json!(matches!(state.sessions.check(&claims.sid, &policy), SessionStatus::Locked));
     body["session_policy"] = json!({
@@ -737,12 +738,15 @@ pub async fn api_list_users(
         )
     })?;
     let with_2fa = state.db.two_factor_user_ids().unwrap_or_default();
+    let no_customize = state.db.users_without_customize().unwrap_or_default();
     let list: Vec<Value> = users
         .into_iter()
         .map(|u| {
             let on = with_2fa.contains(&u.id);
+            let customize = !no_customize.contains(&u.id);
             let mut v = json!(u);
             v["two_factor"] = json!(on);
+            v["can_customize"] = json!(customize);
             v
         })
         .collect();
@@ -842,6 +846,8 @@ pub struct UpdateUserPayload {
     pub new_password: Option<String>,
     pub password: Option<String>,
     pub avatar_data: Option<String>,
+    /// Admins: may the user customise their Home page (#10).
+    pub can_customize: Option<bool>,
 }
 
 pub async fn api_update_user(
@@ -931,6 +937,20 @@ pub async fn api_update_user(
                 end_logins = true;
             }
             user.is_active = active;
+        }
+        if let Some(on) = payload.can_customize {
+            if on != state.db.can_customize(&id) {
+                state.db.set_can_customize(&id, on).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))))?;
+                state.db.log_audit(
+                    Some(&claims.sub),
+                    &claims.username,
+                    "USER_UPDATED",
+                    None,
+                    None,
+                    Some(&format!("{}: may customise their Home page: {}", user.username, if on { "yes" } else { "no" })),
+                    None,
+                );
+            }
         }
     }
 
@@ -1842,7 +1862,10 @@ pub async fn api_icon_upload(
     mut multipart: Multipart,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let claims = extract_claims(&state, &headers)?;
-    require_files_writer(&claims)?;
+    // Operators and admins (connection icons), and users customising their Home page (#10).
+    if require_files_writer(&claims).is_err() && !state.db.can_customize(&claims.sub) {
+        return Err((StatusCode::FORBIDDEN, Json(json!({ "error": "You may not upload icons" }))));
+    }
     let field = multipart
         .next_field()
         .await
@@ -2586,6 +2609,11 @@ pub async fn api_set_preferences(
     };
     let raw = state.db.get_user_preferences(&claims.sub).unwrap_or_else(|_| "{}".into());
     let mut prefs: serde_json::Map<String, Value> = serde_json::from_str(&raw).unwrap_or_default();
+    let mut update = update;
+    // Home page (#10): own icons, titles and order only when the user may customise.
+    if update.contains_key("launcher_custom") && !state.db.can_customize(&claims.sub) {
+        update.remove("launcher_custom");
+    }
     for (k, v) in update {
         if v.is_null() {
             prefs.remove(&k);

@@ -59,7 +59,7 @@ Press **+** in the connections list.
 
 Fill in the host and login, press **Test connection** to check that the machine answers, and save. Then press **Connect**. Saved passwords are stored encrypted.
 
-After sign-in, the **Home page** shows every connection you may use as a tile: click one to open it. The house button in the header brings Home back. Admins can arrange the tiles for everyone (Arrange), and everyone can pin favourites with the star.
+After sign-in, the **Home page** shows every connection you may use as a tile: click one to open it. The house button in the header brings Home back. Everyone can pin favourites with the star and press **Customise** to arrange their own Home page: order, hidden tiles, and their own title and icon per tile (only they see it; **Reset to default** undoes it). Admins use **Arrange for everyone** for the starting layout, and the **Own Home** column in Admin > Users decides who may customise.
 
 On a slow internet connection, keep **Display > Picture over** on *Internet* (the default). On a fast local network, *Local network* gives the smoothest motion.
 

@@ -5866,6 +5866,7 @@ function renderUsersTable(users) {
         <td><span class="pane-protocol-badge"${u.auth_provider === 'ldap' ? ' title="Directory account: signs in with the directory password; the role follows the directory groups at every sign-in"' : ''}>${u.auth_provider.toUpperCase()}</span></td>
         <td class="text-muted text-sm">${u.groups && u.groups.length ? u.groups.map(escapeHtml).join(', ') : '—'}</td>
         <td>${!['local', 'ldap'].includes(u.auth_provider) ? '<span class="text-muted text-sm">provider</span>' : u.two_factor ? '<span class="tf-pill on">ON</span>' : '<span class="tf-pill off">off</span>'}</td>
+        <td><input type="checkbox" class="user-customize" ${u.can_customize !== false ? 'checked' : ''} onchange="setUserCustomize('${escapeHtml(u.id)}', this)" title="May arrange their own Home page: order, hidden tiles, titles and icons" aria-label="May arrange their own Home page" /></td>
         <td>${statusBadge}</td>
         <td class="text-muted">${new Date(u.created_at).toLocaleDateString()}</td>
         <td>
@@ -5880,6 +5881,15 @@ function renderUsersTable(users) {
       </tr>
     `;
   }).join('');
+}
+
+async function setUserCustomize(userId, box) {
+  const res = await apiFetch(`api/users/${userId}`, { method: 'PUT', body: JSON.stringify({ can_customize: box.checked }) });
+  if (res.ok) showToast(box.checked ? 'May now arrange their own Home page' : 'Sees the Home page as you arranged it', 'success');
+  else {
+    box.checked = !box.checked;
+    showToast(await readError(res, 'Could not change it'), 'danger');
+  }
 }
 
 async function toggleUserStatus(userId, newActive) {
@@ -6549,12 +6559,19 @@ function showToast(msg, type = 'info') {
 // ================= Connection icon picker (selfh.st via the server) & upload =================
 let iconSearchTimer = null;
 
-function openIconPicker() {
+/** Where a picked icon goes: the connection editor, unless someone else asks (Home tiles). */
+let iconPickCallback = null;
+let iconPickCurrent = null;
+
+function openIconPicker(onPick, seed, current) {
+  iconPickCallback = typeof onPick === 'function' ? onPick : null;
+  iconPickCurrent = typeof onPick === 'function' ? (current || '') : null;
   const overlay = document.getElementById('icon-picker');
   overlay.style.display = 'flex';
   document.getElementById('icon-picker-box').style.transform = '';
   const input = document.getElementById('icon-picker-search');
-  if (!input.value) input.value = document.getElementById('conn-name').value.trim().split(/\s+/)[0] || '';
+  if (iconPickCallback) input.value = (seed || '').trim().split(/\s+/)[0] || '';
+  else if (!input.value) input.value = document.getElementById('conn-name').value.trim().split(/\s+/)[0] || '';
   searchIcons(input.value);
   setTimeout(() => input.focus(), 0);
 }
@@ -6573,7 +6590,7 @@ async function searchIcons(q) {
       grid.innerHTML = `<div class="dir-empty" style="grid-column:1/-1;">${escapeHtml(d.error || 'Icons unavailable')}</div>`;
       return;
     }
-    const current = document.getElementById('conn-icon').value;
+    const current = iconPickCurrent !== null ? iconPickCurrent : document.getElementById('conn-icon').value;
     grid.innerHTML = d.icons.length
       ? d.icons.map((i) => `
           <button type="button" class="icon-cell ${current === 'selfhst:' + i.slug ? 'active' : ''}" data-icon-slug="${escapeHtml(i.slug)}" title="${escapeHtml(i.name)}">
@@ -6606,13 +6623,12 @@ function imageToPng(file, size = 128) {
   });
 }
 
-async function uploadConnIcon(e) {
-  const file = e.target.files && e.target.files[0];
-  e.target.value = '';
-  if (!file) return;
+/** Upload a picture as an icon; resolves to its reference, or null (after telling why). */
+async function uploadIconFile(file) {
+  if (!file) return null;
   if (!/^image\/(png|jpeg|webp)$/.test(file.type)) {
     showToast('Use a PNG, JPG or WebP image', 'warning');
-    return;
+    return null;
   }
   try {
     const png = await imageToPng(file);
@@ -6622,12 +6638,22 @@ async function uploadConnIcon(e) {
     const d = await res.json().catch(() => ({}));
     if (!res.ok) {
       showToast(d.error || 'Upload failed', 'danger');
-      return;
+      return null;
     }
-    setConnIcon(d.icon);
-    showToast('Icon uploaded; save the connection to keep it', 'success');
+    return d.icon;
   } catch (err) {
     showToast(err.message || 'Upload failed', 'danger');
+    return null;
+  }
+}
+
+async function uploadConnIcon(e) {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  const icon = await uploadIconFile(file);
+  if (icon) {
+    setConnIcon(icon);
+    showToast('Icon uploaded; save the connection to keep it', 'success');
   }
 }
 
@@ -6650,7 +6676,9 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('icon-picker-grid').addEventListener('click', (e) => {
     const cell = e.target.closest('[data-icon-slug]');
     if (!cell) return;
-    setConnIcon(`selfhst:${cell.dataset.iconSlug}`);
+    const ref = `selfhst:${cell.dataset.iconSlug}`;
+    if (iconPickCallback) iconPickCallback(ref);
+    else setConnIcon(ref);
     closeIconPicker();
   });
 });
@@ -8554,8 +8582,8 @@ const LAUNCHER_GROUPS = [
   { key: 'desktops', title: 'Desktops', protocols: ['rdp', 'vnc', 'pool'] },
   { key: 'terminals', title: 'Terminals', protocols: ['ssh', 'telnet', 'local_pty'] },
 ];
-let launcherArrange = false;
-let launcherDraft = null; // { order: [...], hidden: Set } while arranging
+let launcherArrange = false; // false, 'admin' (for everyone) or 'user' (own Home page)
+let launcherDraft = null; // { order: [...], hidden: Set, names: {}, icons: {} } while arranging
 let launcherQuery = '';
 
 async function loadLauncherSettings() {
@@ -8605,6 +8633,28 @@ function toggleLauncher() {
   else showLauncher();
 }
 
+function mayCustomizeHome() {
+  return !!state.currentUser && state.currentUser.can_customize !== false;
+}
+
+/** The user's own Home page layout (when allowed): order, hidden, shown, names, icons. */
+function launcherCustom() {
+  const c = mayCustomizeHome() && state.userPrefs && state.userPrefs.launcher_custom;
+  return c && typeof c === 'object' ? c : null;
+}
+
+function launcherName(c) {
+  const draft = launcherArrange === 'user' ? launcherDraft : null;
+  const names = draft ? draft.names : (launcherCustom() || {}).names || {};
+  return names[c.id] || c.name;
+}
+
+function launcherIcon(c) {
+  const draft = launcherArrange === 'user' ? launcherDraft : null;
+  const icons = draft ? draft.icons : (launcherCustom() || {}).icons || {};
+  return icons[c.id] || c.icon;
+}
+
 function launcherPins() {
   const p = state.userPrefs && state.userPrefs.launcher_pins;
   return Array.isArray(p) ? p : [];
@@ -8625,19 +8675,32 @@ function toggleLauncherPin(id) {
 function launcherConnections() {
   const conns = (state.connections || []).filter((c) => !(c.user_permissions && c.user_permissions.can_connect === false));
   const inPools = new Set(conns.filter((c) => c.protocol === 'pool').flatMap((c) => (poolSettings(c) || { members: [] }).members));
-  const order = launcherDraft ? launcherDraft.order : (state.launcher && state.launcher.order) || [];
-  const rank = new Map(order.map((id, i) => [id, i]));
+  const adminOrder = (state.launcher && state.launcher.order) || [];
+  const custom = launcherArrange === 'admin' ? null : launcherCustom();
+  // Own order first; connections the user has not placed follow in the admin's order.
+  const own = launcherDraft ? launcherDraft.order : (custom && Array.isArray(custom.order) ? custom.order : []);
+  const adminRank = new Map(adminOrder.map((id, i) => [id, i]));
+  const ownRank = new Map(own.map((id, i) => [id, i]));
+  const key = (c) => [ownRank.has(c.id) ? ownRank.get(c.id) : Infinity, adminRank.has(c.id) ? adminRank.get(c.id) : Infinity];
   return conns
     .filter((c) => !inPools.has(c.id))
     .sort((a, b) => {
-      const ra = rank.has(a.id) ? rank.get(a.id) : Infinity;
-      const rb = rank.has(b.id) ? rank.get(b.id) : Infinity;
-      return ra - rb || a.name.localeCompare(b.name);
+      const [oa, ra] = key(a);
+      const [ob, rb] = key(b);
+      return oa - ob || ra - rb || a.name.localeCompare(b.name);
     });
 }
 
+/** Hidden tiles: the admin's, plus the user's own, minus those the user brought back. */
 function launcherHidden() {
-  return launcherDraft ? launcherDraft.hidden : new Set((state.launcher && state.launcher.hidden) || []);
+  if (launcherDraft) return launcherDraft.hidden;
+  const hidden = new Set((state.launcher && state.launcher.hidden) || []);
+  const custom = launcherCustom();
+  if (custom) {
+    (custom.hidden || []).forEach((id) => hidden.add(id));
+    (custom.shown || []).forEach((id) => hidden.delete(id));
+  }
+  return hidden;
 }
 
 function launcherTile(c) {
@@ -8657,13 +8720,14 @@ function launcherTile(c) {
       <div class="ltile-arrange">
         <button class="ltile-btn" data-launcher-move="-1" data-id="${id}" title="Move earlier">‹</button>
         <button class="ltile-btn" data-launcher-hide="${id}" title="${hidden ? 'Show on the Home page' : 'Hide from the Home page'}">${hidden ? 'Show' : 'Hide'}</button>
+        ${launcherArrange === 'user' ? `<button class="ltile-btn" data-launcher-edit="${id}" title="Change the title and icon">Edit</button>` : ''}
         <button class="ltile-btn" data-launcher-move="1" data-id="${id}" title="Move later">›</button>
       </div>` : '';
   return `
     <div class="ltile${hidden ? ' hidden-tile' : ''}${launcherArrange ? ' arranging' : ''}" data-id="${id}" ${launcherArrange ? 'draggable="true"' : ''}>
-      <button class="ltile-main" ${launcherArrange ? 'tabindex="-1"' : `data-launch="${id}"`} title="${launcherArrange ? 'Drag to change the order' : `Open ${escapeHtml(c.name)}`}">
-        <span class="ltile-icon">${connIconHtml(c.icon, c.protocol, 'conn-icon-xl')}</span>
-        <span class="ltile-name">${escapeHtml(c.name)}</span>
+      <button class="ltile-main" ${launcherArrange ? 'tabindex="-1"' : `data-launch="${id}"`} title="${launcherArrange ? 'Drag to change the order' : `Open ${escapeHtml(launcherName(c))}${launcherName(c) !== c.name ? ` (${escapeHtml(c.name)})` : ''}`}">
+        <span class="ltile-icon">${connIconHtml(launcherIcon(c), c.protocol, 'conn-icon-xl')}</span>
+        <span class="ltile-name">${escapeHtml(launcherName(c))}</span>
         <span class="ltile-sub">${vm ? vmStateBadge(c) : `<span class="ltile-kind">${escapeHtml(kind)}</span>`}</span>
       </button>
       <div class="ltile-corner">${pin}${power}</div>
@@ -8675,8 +8739,13 @@ function renderLauncher() {
   const body = document.getElementById('launcher-body');
   if (!body) return;
   const admin = state.currentUser?.role === 'admin';
-  document.getElementById('launcher-arrange-btn').hidden = !admin || launcherArrange;
+  document.getElementById('launcher-arrange-btn').hidden = !admin || !!launcherArrange;
+  document.getElementById('launcher-customize-btn').hidden = !mayCustomizeHome() || !!launcherArrange;
   document.getElementById('launcher-arrange-bar').hidden = !launcherArrange;
+  document.getElementById('launcher-reset-btn').hidden = launcherArrange !== 'user';
+  document.getElementById('launcher-arrange-text').textContent = launcherArrange === 'user'
+    ? 'Your own Home page: drag tiles or use ‹ › to change the order, Hide what you do not use, Edit to change a title or icon. Only you see this.'
+    : 'For everyone: drag tiles or use ‹ › to change the order; Hide removes a tile from everyone\'s Home page. People who arranged their own Home page keep their order.';
   const openSel = document.getElementById('launcher-open');
   openSel.value = state.userPrefs?.launcher_open === 'window' && floatsAllowed() ? 'window' : 'workspace';
   openSel.closest('.launcher-open-wrap').hidden = !floatsAllowed();
@@ -8687,7 +8756,7 @@ function renderLauncher() {
   const q = launcherQuery.trim().toLowerCase();
   let conns = launcherConnections();
   if (!launcherArrange) conns = conns.filter((c) => !hidden.has(c.id));
-  if (q) conns = conns.filter((c) => `${c.name} ${c.tags || ''} ${c.host || ''}`.toLowerCase().includes(q));
+  if (q) conns = conns.filter((c) => `${launcherName(c)} ${c.name} ${c.tags || ''} ${c.host || ''}`.toLowerCase().includes(q));
 
   const sections = [];
   const pins = launcherPins();
@@ -8733,12 +8802,13 @@ function setupLauncher() {
   });
   document.getElementById('launcher-open').addEventListener('change', (e) => saveLauncherPrefs({ launcher_open: e.target.value }));
   el.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-launch],[data-launcher-pin],[data-launcher-power],[data-launcher-move],[data-launcher-hide]');
+    const t = e.target.closest('[data-launch],[data-launcher-pin],[data-launcher-power],[data-launcher-move],[data-launcher-hide],[data-launcher-edit]');
     if (!t) return;
     if (t.dataset.launch) launchFromHome(t.dataset.launch);
     else if (t.dataset.launcherPin) toggleLauncherPin(t.dataset.launcherPin);
     else if (t.dataset.launcherPower) openVmPowerMenu(t, t.dataset.launcherPower);
     else if (t.dataset.launcherMove) moveLauncherTile(t.dataset.id, Number(t.dataset.launcherMove));
+    else if (t.dataset.launcherEdit) editLauncherTile(t.dataset.launcherEdit);
     else if (t.dataset.launcherHide) {
       const h = launcherDraft.hidden;
       if (h.has(t.dataset.launcherHide)) h.delete(t.dataset.launcherHide);
@@ -8778,11 +8848,93 @@ function setupLauncher() {
   });
 }
 
-function startLauncherArrange() {
+/** mode: 'admin' arranges for everyone, 'user' the user's own Home page. */
+function startLauncherArrange(mode = 'admin') {
   launcherQuery = '';
   document.getElementById('launcher-search').value = '';
-  launcherDraft = { order: launcherConnections().map((c) => c.id), hidden: launcherHidden() };
-  launcherArrange = true;
+  launcherArrange = mode;
+  const custom = mode === 'user' ? launcherCustom() || {} : {};
+  launcherDraft = {
+    order: launcherConnections().map((c) => c.id),
+    hidden: mode === 'admin' ? new Set((state.launcher && state.launcher.hidden) || []) : null,
+    names: { ...(custom.names || {}) },
+    icons: { ...(custom.icons || {}) },
+  };
+  if (mode === 'user') {
+    launcherDraft.hidden = null;
+    const h = new Set((state.launcher && state.launcher.hidden) || []);
+    (custom.hidden || []).forEach((id) => h.add(id));
+    (custom.shown || []).forEach((id) => h.delete(id));
+    launcherDraft.hidden = h;
+  }
+  renderLauncher();
+}
+
+/** Change a tile's title and icon on the user's own Home page. */
+function editLauncherTile(id) {
+  const c = (state.connections || []).find((x) => x.id === id);
+  if (!c) return;
+  document.getElementById('tile-edit')?.remove();
+  let icon = launcherDraft.icons[id] || '';
+  const overlay = document.createElement('div');
+  overlay.id = 'tile-edit';
+  overlay.className = 'modal-overlay';
+  overlay.style.cssText = 'display:flex; z-index:1400;';
+  overlay.innerHTML = `
+    <div class="modal-box ui-dialog-box" role="dialog" aria-modal="true" aria-label="Change tile">
+      <div class="ui-dialog-header"><span class="modal-title">Change tile</span></div>
+      <div class="ui-dialog-body">
+        <p class="ui-dialog-message">Only on your own Home page. The connection itself is called ${escapeHtml(c.name)}.</p>
+        <label class="text-sm" for="tile-edit-name">Title</label>
+        <input type="text" id="tile-edit-name" class="form-input" maxlength="80" value="${escapeHtml(launcherDraft.names[id] || '')}" placeholder="${escapeHtml(c.name)}" />
+        <div class="tile-edit-icon">
+          <span id="tile-edit-preview"></span>
+          <button type="button" class="btn btn-secondary btn-sm" id="tile-edit-choose">Choose…</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="tile-edit-upload">Upload</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="tile-edit-default" title="Use the connection's own icon">Default</button>
+          <input type="file" id="tile-edit-file" accept="image/png,image/jpeg,image/webp" hidden />
+        </div>
+      </div>
+      <div class="ui-dialog-footer">
+        <button type="button" class="btn btn-secondary" id="tile-edit-cancel">Cancel</button>
+        <button type="button" class="btn btn-accent" id="tile-edit-ok">OK</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const preview = () => {
+    document.getElementById('tile-edit-preview').innerHTML = connIconHtml(icon || c.icon, c.protocol, 'conn-icon-lg');
+  };
+  preview();
+  const close = () => overlay.remove();
+  overlay.querySelector('#tile-edit-choose').onclick = () => openIconPicker((ref) => { icon = ref; preview(); }, document.getElementById('tile-edit-name').value || c.name, icon);
+  overlay.querySelector('#tile-edit-upload').onclick = () => overlay.querySelector('#tile-edit-file').click();
+  overlay.querySelector('#tile-edit-file').onchange = async (e) => {
+    const ref = await uploadIconFile(e.target.files && e.target.files[0]);
+    e.target.value = '';
+    if (ref) { icon = ref; preview(); }
+  };
+  overlay.querySelector('#tile-edit-default').onclick = () => { icon = ''; preview(); };
+  overlay.querySelector('#tile-edit-cancel').onclick = close;
+  overlay.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); if (e.key === 'Enter' && e.target.id === 'tile-edit-name') overlay.querySelector('#tile-edit-ok').click(); });
+  overlay.querySelector('#tile-edit-ok').onclick = () => {
+    const name = document.getElementById('tile-edit-name').value.trim();
+    if (name && name !== c.name) launcherDraft.names[id] = name.slice(0, 80);
+    else delete launcherDraft.names[id];
+    if (icon && icon !== c.icon) launcherDraft.icons[id] = icon;
+    else delete launcherDraft.icons[id];
+    close();
+    renderLauncher();
+  };
+  setTimeout(() => document.getElementById('tile-edit-name').focus(), 0);
+}
+
+async function resetLauncherCustom() {
+  if (!(await uiConfirm('Go back to the Home page your administrator set up? Your own order, hidden tiles, titles and icons are removed. Pins stay.', { title: 'Reset Home page', okText: 'Reset' }))) return;
+  saveLauncherPrefs({ launcher_custom: null });
+  if (state.userPrefs) delete state.userPrefs.launcher_custom;
+  launcherArrange = false;
+  launcherDraft = null;
+  showToast('Home page reset', 'success');
   renderLauncher();
 }
 
@@ -8810,6 +8962,27 @@ function moveLauncherTile(id, dir) {
 }
 
 async function saveLauncherArrange() {
+  if (launcherArrange === 'user') {
+    const adminHidden = new Set((state.launcher && state.launcher.hidden) || []);
+    const hidden = [...launcherDraft.hidden].filter((id) => !adminHidden.has(id));
+    const shown = [...adminHidden].filter((id) => !launcherDraft.hidden.has(id));
+    const custom = { order: launcherDraft.order, hidden, shown, names: launcherDraft.names, icons: launcherDraft.icons };
+    const res = await apiFetch('api/me/preferences', { method: 'PUT', body: JSON.stringify({ launcher_custom: custom }) });
+    if (!res.ok) {
+      showToast(await readError(res, 'Could not save your Home page'), 'danger');
+      return;
+    }
+    state.userPrefs = await res.json();
+    if (!state.userPrefs.launcher_custom) {
+      showToast('Your administrator does not let you change your Home page', 'warning');
+    } else {
+      showToast('Your Home page is saved', 'success');
+    }
+    launcherArrange = false;
+    launcherDraft = null;
+    renderLauncher();
+    return;
+  }
   const body = { order: launcherDraft.order, hidden: [...launcherDraft.hidden] };
   const res = await apiFetch('api/admin/launcher', { method: 'PUT', body: JSON.stringify(body) });
   if (!res.ok) {

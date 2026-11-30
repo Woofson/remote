@@ -203,9 +203,11 @@
               <option value="window">a floating window</option>
             </select>
           </label>
-          <button type="button" class="btn btn-secondary btn-sm" id="launcher-arrange-btn" onclick="startLauncherArrange()" hidden title="Choose the order of the tiles and hide some, for everyone">Arrange</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="launcher-customize-btn" onclick="startLauncherArrange('user')" hidden title="Arrange your own Home page: order, hidden tiles, titles and icons">Customise</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="launcher-arrange-btn" onclick="startLauncherArrange('admin')" hidden title="Choose the order of the tiles and hide some, for everyone">Arrange for everyone</button>
           <div class="launcher-arrange-bar" id="launcher-arrange-bar" hidden>
-            <span class="text-sm text-muted">Drag tiles or use ‹ › to change the order for everyone; Hide removes a tile from everyone's Home page.</span>
+            <span class="text-sm text-muted" id="launcher-arrange-text"></span>
+            <button type="button" class="btn btn-secondary btn-sm" id="launcher-reset-btn" onclick="resetLauncherCustom()" hidden>Reset to default</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="cancelLauncherArrange()">Cancel</button>
             <button type="button" class="btn btn-accent btn-sm" onclick="saveLauncherArrange()">Save</button>
           </div>
@@ -1383,6 +1385,7 @@
                 <th>Auth Provider</th>
                 <th>Groups</th>
                 <th>2FA</th>
+                <th title="May arrange their own Home page: order, hidden tiles, titles and icons">Own Home</th>
                 <th>Status</th>
                 <th>Created</th>
                 <th>Actions</th>

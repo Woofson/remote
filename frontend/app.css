@@ -3833,7 +3833,8 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 #float-layer {
   position: absolute;
   inset: 0;
-  z-index: 900;
+  /* Below the header (100, its menus) and the side drawers (90). */
+  z-index: 84;
   pointer-events: none;
   overflow: hidden;
 }
@@ -4609,7 +4610,8 @@ html.touch-ui .remote-pane.maximized-pane:has(> .pane-body > .pane-tab-body.has-
 .launcher {
   position: absolute;
   inset: 0;
-  z-index: 950;
+  /* Over panes and floating windows (84); under side drawers (90) and the header's menus (100). */
+  z-index: 85;
   display: flex;
   flex-direction: column;
   background: var(--woofson-bg-void);
@@ -4698,3 +4700,6 @@ html.touch-ui .remote-pane.maximized-pane:has(> .pane-body > .pane-tab-body.has-
   .conn-icon-xl { width: 46px; height: 46px; }
 }
 .launcher [hidden] { display: none !important; }
+.tile-edit-icon { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+#tile-edit .ui-dialog-body label { display: block; margin: 8px 0 4px; }
+.user-customize { width: 15px; height: 15px; cursor: pointer; accent-color: var(--woofson-accent, #f59e0b); }
