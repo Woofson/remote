@@ -47,6 +47,10 @@
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
           </button>
           <div class="header-tools-menu" id="header-tools-menu">
+            <div class="dropdown-item" onclick="closeHeaderToolsMenu(); toggleLauncher()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/></svg>
+              <span>Home</span>
+            </div>
             <div class="dropdown-item" onclick="closeHeaderToolsMenu(); openConnectionsModal()">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect><rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>
               <span>Connections</span>
@@ -69,6 +73,11 @@
             </div>
           </div>
         </div>
+
+        <!-- Home page (#10) -->
+        <button class="btn btn-icon desktop-only" id="btn-header-home" onclick="toggleLauncher()" title="Home: your desktops and terminals">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/></svg>
+        </button>
 
         <!-- Connections Directory Button -->
         <button class="btn btn-icon desktop-only" id="btn-header-connections" onclick="openConnectionsModal()" title="Connections">
@@ -183,6 +192,26 @@
 
     <!-- Main Multi-Pane Viewport Grid -->
     <main id="viewport-grid" class="viewport-grid layout-1">
+      <!-- Home page (#10): tiles of the desktops and terminals the user may use -->
+      <section id="launcher" class="launcher" hidden aria-label="Home">
+        <div class="launcher-head">
+          <h2 id="launcher-title">Home</h2>
+          <input type="search" id="launcher-search" class="form-input launcher-search" placeholder="Find a desktop or terminal…" autocomplete="off" spellcheck="false" aria-label="Find a desktop or terminal" />
+          <label class="launcher-open-wrap text-sm text-muted">Open in
+            <select id="launcher-open" class="form-input">
+              <option value="workspace">the workspace</option>
+              <option value="window">a floating window</option>
+            </select>
+          </label>
+          <button type="button" class="btn btn-secondary btn-sm" id="launcher-arrange-btn" onclick="startLauncherArrange()" hidden title="Choose the order of the tiles and hide some, for everyone">Arrange</button>
+          <div class="launcher-arrange-bar" id="launcher-arrange-bar" hidden>
+            <span class="text-sm text-muted">Drag tiles or use ‹ › to change the order for everyone; Hide removes a tile from everyone's Home page.</span>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="cancelLauncherArrange()">Cancel</button>
+            <button type="button" class="btn btn-accent btn-sm" onclick="saveLauncherArrange()">Save</button>
+          </div>
+        </div>
+        <div id="launcher-body" class="launcher-body"></div>
+      </section>
       <!-- Panes 1 to 4 dynamically rendered -->
       <div id="pane-1" class="remote-pane active" onclick="activatePane(1)">
         <div class="pane-header">

@@ -59,6 +59,8 @@ Press **+** in the connections list.
 
 Fill in the host and login, press **Test connection** to check that the machine answers, and save. Then press **Connect**. Saved passwords are stored encrypted.
 
+After sign-in, the **Home page** shows every connection you may use as a tile: click one to open it. The house button in the header brings Home back. Admins can arrange the tiles for everyone (Arrange), and everyone can pin favourites with the star.
+
 On a slow internet connection, keep **Display > Picture over** on *Internet* (the default). On a fast local network, *Local network* gives the smoothest motion.
 
 ## 4. Turn on https

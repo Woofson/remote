@@ -36,6 +36,7 @@ use uuid::Uuid;
 mod branding;
 mod directory;
 mod email;
+mod launcher;
 pub mod pools;
 mod proxy;
 mod recordings;
@@ -205,6 +206,8 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/connections/:id/wake", post(api_wake_connection))
         .route("/api/connections/:id/power", post(vms::api_vm_power))
         .route("/api/vm-states", get(vms::api_vm_states))
+        .route("/api/launcher", get(launcher::api_get_launcher))
+        .route("/api/admin/launcher", put(launcher::api_set_launcher))
         .route("/api/admin/vm-servers", get(vms::api_list_vm_servers).post(vms::api_create_vm_server))
         .route("/api/admin/vm-servers/test", post(vms::api_test_vm_server))
         .route("/api/admin/vm-servers/:id", put(vms::api_update_vm_server).delete(vms::api_delete_vm_server))

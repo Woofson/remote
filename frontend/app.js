@@ -397,7 +397,7 @@ function onAuthenticated() {
     modal.style.display = 'none';
   }
   updateHeaderProfile();
-  Promise.all([loadConnections(), prefsLoaded]).then(restoreRememberedTabs).then(openPendingConnection).then(openPendingShare);
+  Promise.all([loadConnections(), prefsLoaded, loadLauncherSettings()]).then(restoreRememberedTabs).then(openPendingConnection).then(openPendingShare).then(showLauncherIfIdle);
   startLoginWatch();
   const serverLocked = !!state.currentUser.locked;
   if (serverLocked || sessionStorage.getItem('remote_session_locked') === 'true') {
@@ -1473,6 +1473,7 @@ async function loadConnections() {
     if (res.ok) {
       state.connections = await res.json();
       renderConnectionsTable();
+      if (launcherVisible()) renderLauncher();
       refreshVmStates();
     }
   } catch (err) {
@@ -2309,6 +2310,7 @@ function connectToTarget(connectionId, opts = {}) {
     conn = { ...conn, protocol: pool.protocol, isPool: true };
   }
 
+  hideLauncher();
   // New sessions go into the grid; with a floating window selected, into the last used pane.
   const target = connectTargetPane();
   const wantNewTab = state.newTabPane === target;
@@ -4194,6 +4196,7 @@ function disconnectSession(pane) {
       <h3>Ready for Session</h3>
       <div style="display: flex; flex-direction: column; align-items: center; gap: 8px;">
         <button class="btn btn-primary" onclick="openConnectionsModal()">Connect Target</button>
+        <button class="btn btn-secondary" onclick="event.stopPropagation(); showLauncher()">Home</button>
         ${reconnectBtn}
       </div>
     </div>
@@ -6630,6 +6633,7 @@ async function uploadConnIcon(e) {
 
 document.addEventListener('DOMContentLoaded', () => {
   setupDirectory();
+  setupLauncher();
   makeDraggable(document.getElementById('conn-edit-box'), document.getElementById('conn-edit-header'));
   makeDraggable(document.getElementById('icon-picker-box'), document.getElementById('icon-picker-header'));
   document.querySelectorAll('.conn-tab').forEach((b) => b.addEventListener('click', () => switchConnTab(b.dataset.connTab)));
@@ -8545,6 +8549,280 @@ async function submitEmailReset() {
   setTimeout(() => document.getElementById('login-password').focus(), 30);
 }
 
+// ---- Launcher / Home page (#10) ----
+const LAUNCHER_GROUPS = [
+  { key: 'desktops', title: 'Desktops', protocols: ['rdp', 'vnc', 'pool'] },
+  { key: 'terminals', title: 'Terminals', protocols: ['ssh', 'telnet', 'local_pty'] },
+];
+let launcherArrange = false;
+let launcherDraft = null; // { order: [...], hidden: Set } while arranging
+let launcherQuery = '';
+
+async function loadLauncherSettings() {
+  try {
+    const res = await apiFetch('api/launcher');
+    state.launcher = res.ok ? await res.json() : { order: [], hidden: [] };
+  } catch (e) {
+    state.launcher = { order: [], hidden: [] };
+  }
+}
+
+function launcherVisible() {
+  const el = document.getElementById('launcher');
+  return !!el && !el.hidden;
+}
+
+function workspaceBusy() {
+  return floatKeys().length > 0 || [1, 2, 3, 4].some((i) => state.paneTabs[i].some((t) => t.conn || t.socket || t.parked));
+}
+
+/** After sign-in: Home when nothing is open. */
+function showLauncherIfIdle() {
+  if (!workspaceBusy()) showLauncher();
+}
+
+function showLauncher() {
+  const el = document.getElementById('launcher');
+  if (!el) return;
+  closeConnectionsModal();
+  el.hidden = false;
+  document.getElementById('btn-header-home')?.classList.add('active');
+  renderLauncher();
+  refreshVmStates();
+  if (!isTouchDevice()) setTimeout(() => document.getElementById('launcher-search')?.focus(), 0);
+}
+
+function hideLauncher() {
+  const el = document.getElementById('launcher');
+  if (!el) return;
+  if (launcherArrange) cancelLauncherArrange();
+  el.hidden = true;
+  document.getElementById('btn-header-home')?.classList.remove('active');
+}
+
+function toggleLauncher() {
+  if (launcherVisible()) hideLauncher();
+  else showLauncher();
+}
+
+function launcherPins() {
+  const p = state.userPrefs && state.userPrefs.launcher_pins;
+  return Array.isArray(p) ? p : [];
+}
+
+function saveLauncherPrefs(update) {
+  state.userPrefs = { ...(state.userPrefs || {}), ...update };
+  apiFetch('api/me/preferences', { method: 'PUT', body: JSON.stringify(update) }).catch(() => {});
+}
+
+function toggleLauncherPin(id) {
+  const pins = launcherPins();
+  saveLauncherPrefs({ launcher_pins: pins.includes(id) ? pins.filter((x) => x !== id) : [...pins, id] });
+  renderLauncher();
+}
+
+/** Connections for the Home page: usable ones, without machines that sit inside a pool. */
+function launcherConnections() {
+  const conns = (state.connections || []).filter((c) => !(c.user_permissions && c.user_permissions.can_connect === false));
+  const inPools = new Set(conns.filter((c) => c.protocol === 'pool').flatMap((c) => (poolSettings(c) || { members: [] }).members));
+  const order = launcherDraft ? launcherDraft.order : (state.launcher && state.launcher.order) || [];
+  const rank = new Map(order.map((id, i) => [id, i]));
+  return conns
+    .filter((c) => !inPools.has(c.id))
+    .sort((a, b) => {
+      const ra = rank.has(a.id) ? rank.get(a.id) : Infinity;
+      const rb = rank.has(b.id) ? rank.get(b.id) : Infinity;
+      return ra - rb || a.name.localeCompare(b.name);
+    });
+}
+
+function launcherHidden() {
+  return launcherDraft ? launcherDraft.hidden : new Set((state.launcher && state.launcher.hidden) || []);
+}
+
+function launcherTile(c) {
+  const perms = c.user_permissions || {};
+  const admin = state.currentUser?.role === 'admin';
+  const pinned = launcherPins().includes(c.id);
+  const hidden = launcherHidden().has(c.id);
+  const id = escapeHtml(c.id);
+  const pool = c.protocol === 'pool' ? poolSettings(c) : null;
+  const kind = pool ? `Pool · ${pool.members.length} ${PROTOCOL_LABELS[pool.protocol] || pool.protocol}` : (PROTOCOL_LABELS[c.protocol] || c.protocol);
+  const vm = connVmLink(c);
+  const power = vm && (admin || perms.can_power) && !launcherArrange
+    ? `<button class="ltile-btn ltile-power" data-launcher-power="${id}" title="Virtual machine: start, shut down, reboot or force stop"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></button>`
+    : '';
+  const pin = launcherArrange ? '' : `<button class="ltile-btn ltile-pin${pinned ? ' on' : ''}" data-launcher-pin="${id}" title="${pinned ? 'Unpin' : 'Pin to the front of your Home page'}"><svg width="14" height="14" viewBox="0 0 24 24" fill="${pinned ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.8 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"/></svg></button>`;
+  const arrange = launcherArrange ? `
+      <div class="ltile-arrange">
+        <button class="ltile-btn" data-launcher-move="-1" data-id="${id}" title="Move earlier">‹</button>
+        <button class="ltile-btn" data-launcher-hide="${id}" title="${hidden ? 'Show on the Home page' : 'Hide from the Home page'}">${hidden ? 'Show' : 'Hide'}</button>
+        <button class="ltile-btn" data-launcher-move="1" data-id="${id}" title="Move later">›</button>
+      </div>` : '';
+  return `
+    <div class="ltile${hidden ? ' hidden-tile' : ''}${launcherArrange ? ' arranging' : ''}" data-id="${id}" ${launcherArrange ? 'draggable="true"' : ''}>
+      <button class="ltile-main" ${launcherArrange ? 'tabindex="-1"' : `data-launch="${id}"`} title="${launcherArrange ? 'Drag to change the order' : `Open ${escapeHtml(c.name)}`}">
+        <span class="ltile-icon">${connIconHtml(c.icon, c.protocol, 'conn-icon-xl')}</span>
+        <span class="ltile-name">${escapeHtml(c.name)}</span>
+        <span class="ltile-sub">${vm ? vmStateBadge(c) : `<span class="ltile-kind">${escapeHtml(kind)}</span>`}</span>
+      </button>
+      <div class="ltile-corner">${pin}${power}</div>
+      ${arrange}
+    </div>`;
+}
+
+function renderLauncher() {
+  const body = document.getElementById('launcher-body');
+  if (!body) return;
+  const admin = state.currentUser?.role === 'admin';
+  document.getElementById('launcher-arrange-btn').hidden = !admin || launcherArrange;
+  document.getElementById('launcher-arrange-bar').hidden = !launcherArrange;
+  const openSel = document.getElementById('launcher-open');
+  openSel.value = state.userPrefs?.launcher_open === 'window' && floatsAllowed() ? 'window' : 'workspace';
+  openSel.closest('.launcher-open-wrap').hidden = !floatsAllowed();
+  const name = state.currentUser ? (state.currentUser.display_name || state.currentUser.username) : '';
+  document.getElementById('launcher-title').textContent = name ? `Welcome, ${name}` : 'Home';
+
+  const hidden = launcherHidden();
+  const q = launcherQuery.trim().toLowerCase();
+  let conns = launcherConnections();
+  if (!launcherArrange) conns = conns.filter((c) => !hidden.has(c.id));
+  if (q) conns = conns.filter((c) => `${c.name} ${c.tags || ''} ${c.host || ''}`.toLowerCase().includes(q));
+
+  const sections = [];
+  const pins = launcherPins();
+  const pinned = launcherArrange || q ? [] : pins.map((id) => conns.find((c) => c.id === id)).filter(Boolean);
+  if (pinned.length) sections.push({ title: 'Pinned', key: 'pinned', items: pinned });
+  for (const g of LAUNCHER_GROUPS) {
+    const items = conns.filter((c) => g.protocols.includes(c.protocol) && !pinned.includes(c));
+    if (items.length) sections.push({ title: g.title, key: g.key, items });
+  }
+  if (!sections.length) {
+    body.innerHTML = `<div class="launcher-empty">${q ? 'Nothing matches your search.' : (state.connections || []).length
+      ? 'Nothing on your Home page yet.'
+      : 'No connections yet.'}${admin || state.currentUser?.role === 'operator' ? ' <button class="btn btn-secondary btn-sm" onclick="openConnectionsModal()">Open the connections list</button>' : ' Ask an administrator to give you access to a desktop.'}</div>`;
+    return;
+  }
+  body.innerHTML = sections
+    .map((sec) => `<section class="launcher-group" data-group="${sec.key}"><h3>${sec.title}</h3><div class="launcher-grid">${sec.items.map(launcherTile).join('')}</div></section>`)
+    .join('');
+}
+
+function launchFromHome(id) {
+  const where = state.userPrefs?.launcher_open === 'window' && floatsAllowed() ? 'window' : 'workspace';
+  hideLauncher();
+  connectToTarget(id);
+  if (where === 'window' && !isFloatKey(state.activePaneIndex)) floatPane(state.activePaneIndex);
+}
+
+function setupLauncher() {
+  const el = document.getElementById('launcher');
+  if (!el || el.dataset.ready) return;
+  el.dataset.ready = '1';
+  document.getElementById('launcher-search').addEventListener('input', (e) => {
+    launcherQuery = e.target.value;
+    renderLauncher();
+  });
+  document.getElementById('launcher-search').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      const first = el.querySelector('[data-launch]');
+      if (first) launchFromHome(first.dataset.launch);
+    } else if (e.key === 'Escape' && workspaceBusy()) {
+      hideLauncher();
+    }
+  });
+  document.getElementById('launcher-open').addEventListener('change', (e) => saveLauncherPrefs({ launcher_open: e.target.value }));
+  el.addEventListener('click', (e) => {
+    const t = e.target.closest('[data-launch],[data-launcher-pin],[data-launcher-power],[data-launcher-move],[data-launcher-hide]');
+    if (!t) return;
+    if (t.dataset.launch) launchFromHome(t.dataset.launch);
+    else if (t.dataset.launcherPin) toggleLauncherPin(t.dataset.launcherPin);
+    else if (t.dataset.launcherPower) openVmPowerMenu(t, t.dataset.launcherPower);
+    else if (t.dataset.launcherMove) moveLauncherTile(t.dataset.id, Number(t.dataset.launcherMove));
+    else if (t.dataset.launcherHide) {
+      const h = launcherDraft.hidden;
+      if (h.has(t.dataset.launcherHide)) h.delete(t.dataset.launcherHide);
+      else h.add(t.dataset.launcherHide);
+      renderLauncher();
+    }
+  });
+  // Arranging on a PC: drag a tile onto another one of the same group.
+  let dragId = null;
+  el.addEventListener('dragstart', (e) => {
+    const tile = e.target.closest('.ltile.arranging');
+    if (!tile) return;
+    dragId = tile.dataset.id;
+    tile.classList.add('dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', dragId);
+  });
+  el.addEventListener('dragend', () => {
+    dragId = null;
+    el.querySelectorAll('.dragging, .drop-before').forEach((x) => x.classList.remove('dragging', 'drop-before'));
+  });
+  el.addEventListener('dragover', (e) => {
+    const tile = e.target.closest('.ltile.arranging');
+    if (!dragId || !tile || tile.dataset.id === dragId) return;
+    e.preventDefault();
+    el.querySelectorAll('.drop-before').forEach((x) => x.classList.remove('drop-before'));
+    tile.classList.add('drop-before');
+  });
+  el.addEventListener('drop', (e) => {
+    const tile = e.target.closest('.ltile.arranging');
+    if (!dragId || !tile || tile.dataset.id === dragId) return;
+    e.preventDefault();
+    const order = launcherConnections().map((c) => c.id).filter((id) => id !== dragId);
+    order.splice(order.indexOf(tile.dataset.id), 0, dragId);
+    launcherDraft.order = order;
+    renderLauncher();
+  });
+}
+
+function startLauncherArrange() {
+  launcherQuery = '';
+  document.getElementById('launcher-search').value = '';
+  launcherDraft = { order: launcherConnections().map((c) => c.id), hidden: launcherHidden() };
+  launcherArrange = true;
+  renderLauncher();
+}
+
+function cancelLauncherArrange() {
+  launcherArrange = false;
+  launcherDraft = null;
+  renderLauncher();
+}
+
+/** Move a tile one place within its group. */
+function moveLauncherTile(id, dir) {
+  const all = launcherConnections();
+  const me = all.find((c) => c.id === id);
+  const group = LAUNCHER_GROUPS.find((g) => g.protocols.includes(me.protocol));
+  const same = all.filter((c) => group.protocols.includes(c.protocol)).map((c) => c.id);
+  const i = same.indexOf(id);
+  const j = i + dir;
+  if (j < 0 || j >= same.length) return;
+  const order = all.map((c) => c.id);
+  const a = order.indexOf(same[i]);
+  const b = order.indexOf(same[j]);
+  [order[a], order[b]] = [order[b], order[a]];
+  launcherDraft.order = order;
+  renderLauncher();
+}
+
+async function saveLauncherArrange() {
+  const body = { order: launcherDraft.order, hidden: [...launcherDraft.hidden] };
+  const res = await apiFetch('api/admin/launcher', { method: 'PUT', body: JSON.stringify(body) });
+  if (!res.ok) {
+    showToast(await readError(res, 'Could not save the Home page'), 'danger');
+    return;
+  }
+  state.launcher = await res.json();
+  launcherArrange = false;
+  launcherDraft = null;
+  showToast('Home page saved for everyone', 'success');
+  renderLauncher();
+}
+
 // ---- Virtual machines (#9) ----
 const VM_STATE_LABELS = { running: 'Running', stopped: 'Stopped', paused: 'Paused', unknown: 'Unknown' };
 
@@ -8575,6 +8853,7 @@ async function refreshVmStates() {
     if (res.ok) {
       state.vmStates = await res.json();
       renderConnectionsTable();
+      if (launcherVisible() && !launcherArrange) renderLauncher();
     }
   } catch (e) {
     // Keep the last known state.
@@ -8586,7 +8865,7 @@ async function refreshVmStates() {
 // Refresh while the connections list is open.
 setInterval(() => {
   const modal = document.getElementById('connections-modal');
-  if (document.visibilityState === 'visible' && modal && modal.style.display !== 'none') refreshVmStates();
+  if (document.visibilityState === 'visible' && ((modal && modal.style.display !== 'none') || launcherVisible())) refreshVmStates();
 }, 15000);
 
 function closeVmPowerMenu() {
