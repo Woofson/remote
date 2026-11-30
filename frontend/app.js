@@ -1759,6 +1759,7 @@ function openAddConnectionModal() {
   if (domainEl) domainEl.value = '';
   const kbdEl = document.getElementById('conn-rdp-keyboard-layout');
   if (kbdEl) kbdEl.value = 'auto';
+  for (const id of ['conn-rdp-app-program', 'conn-rdp-app-folder']) { const el = document.getElementById(id); if (el) el.value = ''; }
 
   const perfPresetEl = document.getElementById('conn-rdp-perf-preset');
   if (perfPresetEl) perfPresetEl.value = 'high_speed';
@@ -1825,6 +1826,10 @@ function openEditConnectionModal(id) {
   if (domainEl) domainEl.value = settings.domain || '';
   const editKbdEl = document.getElementById('conn-rdp-keyboard-layout');
   if (editKbdEl) editKbdEl.value = settings.keyboard_layout || 'auto';
+  const appProgEl = document.getElementById('conn-rdp-app-program');
+  if (appProgEl) appProgEl.value = settings.app_program || '';
+  const appFolderEl = document.getElementById('conn-rdp-app-folder');
+  if (appFolderEl) appFolderEl.value = settings.app_folder || '';
 
   const networkEl = document.getElementById('conn-network');
   if (networkEl) networkEl.value = settings.network === 'lan' ? 'lan' : 'internet';
@@ -2125,6 +2130,8 @@ async function handleSaveConnection(e) {
     enable_audio: document.getElementById('conn-rdp-audio') ? document.getElementById('conn-rdp-audio').checked : false,
     enable_printing: !!document.getElementById('conn-rdp-printing')?.checked,
     enable_microphone: !!document.getElementById('conn-rdp-microphone')?.checked,
+    app_program: document.getElementById('conn-protocol').value === 'rdp' ? (document.getElementById('conn-rdp-app-program')?.value.trim() || null) : null,
+    app_folder: document.getElementById('conn-protocol').value === 'rdp' ? (document.getElementById('conn-rdp-app-folder')?.value.trim() || null) : null,
     shell: document.getElementById('conn-protocol').value === 'local_pty'
       ? (document.getElementById('conn-local-shell')?.value || null)
       : null,
@@ -2407,11 +2414,13 @@ function connectToTarget(connectionId, opts = {}) {
       pane.authPending = false;
       closeUiDialog(null);
     }
+    // Single app (#11): Windows ends the session when the last window of the app closes.
+    const appClosed = !!pane.endReason && !pane.lastError && !conn.shareToken && isAppConnection(conn);
     pane.status = 'disconnected';
-    statsEl.textContent = 'Disconnected';
+    statsEl.textContent = appClosed ? 'Closed' : 'Disconnected';
     statsEl.style.color = 'var(--woofson-danger, #ef4444)';
     renderPaneTabs(pane.id);
-    showToast(`Disconnected from ${conn.name}`);
+    showToast(appClosed ? `${conn.name} was closed` : `Disconnected from ${conn.name}`);
 
     // Free canvas/terminal resources and clean up pane state
     if (pane.resizeObserver) {
@@ -2433,6 +2442,8 @@ function connectToTarget(connectionId, opts = {}) {
 
     const errBanner = pane.lastError
       ? `<div style="max-width: 480px; margin-top: 6px; padding: 8px 12px; background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 6px; color: #fca5a5; font-size: 11px; line-height: 1.4; font-family: var(--font-mono, monospace); word-break: break-word;">${escapeHtml(pane.lastError)}</div>`
+      : appClosed
+        ? '<div class="session-end-note">The app was closed, so Windows ended the session.</div>'
       : pane.endReason
         ? `<div class="session-end-note">${conn.shareToken ? escapeHtml(pane.endReason) : `Ended by the remote computer (${escapeHtml(pane.endReason)}).`}</div>`
         : '';
@@ -2444,14 +2455,14 @@ function connectToTarget(connectionId, opts = {}) {
           <img src="assets/icons/remote-160.webp" alt="Remote" class="empty-brand-img" style="filter: grayscale(30%); width: 44px; height: 44px;" />
         </div>
         <div style="display: flex; flex-direction: column; align-items: center;">
-          <h3 style="margin: 0 0 4px 0; font-size: 14px; font-weight: 700; color: var(--woofson-text);">Session Disconnected</h3>
+          <h3 style="margin: 0 0 4px 0; font-size: 14px; font-weight: 700; color: var(--woofson-text);">${appClosed ? 'App closed' : 'Session Disconnected'}</h3>
           <p style="margin: 0; font-size: 11px; color: var(--woofson-text-muted);">Disconnected from <strong style="color: var(--woofson-accent);">${escapeHtml(conn.name)}</strong>${conn.shareToken ? '' : ` (${escapeHtml(conn.host)}:${conn.port})`}</p>
           ${errBanner}
         </div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 4px;">
           <button class="btn btn-primary" onclick="event.stopPropagation(); reconnectTab(${pane.tabId})" style="display: flex; align-items: center; gap: 6px; font-weight: 600; padding: 6px 14px; font-size: 12px;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
-            Reconnect to ${escapeHtml(conn.name)}
+            ${appClosed ? `Open ${escapeHtml(conn.name)} again` : `Reconnect to ${escapeHtml(conn.name)}`}
           </button>
           <button class="btn btn-secondary" onclick="openConnectionsModal()" style="display: flex; align-items: center; gap: 6px; padding: 6px 12px; font-size: 12px;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
@@ -2923,6 +2934,14 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
           onPrintJob(pane, msg);
         } else if (msg.type === 'mic') {
           onMicState(pane, ws, msg);
+        } else if (msg.type === 'app') {
+          // Single app (#11): Windows could not start the program.
+          if (msg.started === false && msg.message) {
+            pane.lastError = msg.message;
+            showToast(msg.message, 'danger');
+          }
+          // No taskbar in an app session: offer a button to bring minimised windows back.
+          if (typeof msg.minimized === 'number') showAppRestore(bodyEl, ws, msg.minimized);
         } else if (msg.type === 'ended') {
           // Ended on purpose on the remote side (Start menu > Disconnect, sign-out): no reconnect.
           pane.endReason = msg.reason || 'session ended';
@@ -3898,6 +3917,27 @@ registerProcessor('remote-mic-tap', RemoteMicTap);`;
 
 function connSetting(conn, key) {
   try { return !!JSON.parse(conn.settings_json || '{}')[key]; } catch (e) { return false; }
+}
+
+/** Single app (#11): a button over the picture while app windows are minimised. */
+function showAppRestore(bodyEl, ws, count) {
+  let btn = bodyEl.querySelector('.app-restore-btn');
+  if (!count) {
+    if (btn) btn.remove();
+    return;
+  }
+  if (!btn) {
+    btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'app-restore-btn';
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'app_restore' }));
+    });
+    bodyEl.appendChild(btn);
+  }
+  btn.textContent = count === 1 ? 'Show the minimised window' : `Show ${count} minimised windows`;
+  btn.title = 'Apps have no taskbar here: this brings minimised windows back';
 }
 
 /** At session start: check that a microphone may be used (the browser asks once). */
@@ -8578,9 +8618,15 @@ async function submitEmailReset() {
 }
 
 // ---- Launcher / Home page (#10) ----
+/** A single-app connection (#11): RDP that starts one program instead of the desktop. */
+function isAppConnection(c) {
+  if (c.protocol !== 'rdp') return false;
+  try { return !!String(JSON.parse(c.settings_json || '{}').app_program || '').trim(); } catch (e) { return false; }
+}
 const LAUNCHER_GROUPS = [
-  { key: 'desktops', title: 'Desktops', protocols: ['rdp', 'vnc', 'pool'] },
-  { key: 'terminals', title: 'Terminals', protocols: ['ssh', 'telnet', 'local_pty'] },
+  { key: 'desktops', title: 'Desktops', match: (c) => ['rdp', 'vnc', 'pool'].includes(c.protocol) && !isAppConnection(c) },
+  { key: 'apps', title: 'Apps', match: isAppConnection },
+  { key: 'terminals', title: 'Terminals', match: (c) => ['ssh', 'telnet', 'local_pty'].includes(c.protocol) },
 ];
 let launcherArrange = false; // false, 'admin' (for everyone) or 'user' (own Home page)
 let launcherDraft = null; // { order: [...], hidden: Set, names: {}, icons: {} } while arranging
@@ -8710,7 +8756,7 @@ function launcherTile(c) {
   const hidden = launcherHidden().has(c.id);
   const id = escapeHtml(c.id);
   const pool = c.protocol === 'pool' ? poolSettings(c) : null;
-  const kind = pool ? `Pool · ${pool.members.length} ${PROTOCOL_LABELS[pool.protocol] || pool.protocol}` : (PROTOCOL_LABELS[c.protocol] || c.protocol);
+  const kind = pool ? `Pool · ${pool.members.length} ${PROTOCOL_LABELS[pool.protocol] || pool.protocol}` : isAppConnection(c) ? 'App' : (PROTOCOL_LABELS[c.protocol] || c.protocol);
   const vm = connVmLink(c);
   const power = vm && (admin || perms.can_power) && !launcherArrange
     ? `<button class="ltile-btn ltile-power" data-launcher-power="${id}" title="Virtual machine: start, shut down, reboot or force stop"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></button>`
@@ -8763,7 +8809,7 @@ function renderLauncher() {
   const pinned = launcherArrange || q ? [] : pins.map((id) => conns.find((c) => c.id === id)).filter(Boolean);
   if (pinned.length) sections.push({ title: 'Pinned', key: 'pinned', items: pinned });
   for (const g of LAUNCHER_GROUPS) {
-    const items = conns.filter((c) => g.protocols.includes(c.protocol) && !pinned.includes(c));
+    const items = conns.filter((c) => g.match(c) && !pinned.includes(c));
     if (items.length) sections.push({ title: g.title, key: g.key, items });
   }
   if (!sections.length) {
@@ -8948,8 +8994,8 @@ function cancelLauncherArrange() {
 function moveLauncherTile(id, dir) {
   const all = launcherConnections();
   const me = all.find((c) => c.id === id);
-  const group = LAUNCHER_GROUPS.find((g) => g.protocols.includes(me.protocol));
-  const same = all.filter((c) => group.protocols.includes(c.protocol)).map((c) => c.id);
+  const group = LAUNCHER_GROUPS.find((g) => g.match(me));
+  const same = all.filter((c) => group.match(c)).map((c) => c.id);
   const i = same.indexOf(id);
   const j = i + dir;
   if (j < 0 || j >= same.length) return;

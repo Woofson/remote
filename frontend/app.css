@@ -3990,6 +3990,25 @@ body.float-dragging .float-body { pointer-events: none; }
 }
 .dock-menu-item span { font-size: 10px; color: var(--woofson-text-dim); font-weight: 500; }
 
+/* Single app (#11): bring minimised windows back (an app session has no taskbar). */
+.app-restore-btn {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 4;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(15, 15, 18, 0.82);
+  color: #f4f4f5;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+.app-restore-btn:hover { background: rgba(30, 30, 36, 0.92); }
+
 /* Waiting notice over a remote screen (connecting, redrawing after a resize). */
 .pane-sync-overlay {
   position: absolute;

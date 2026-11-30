@@ -45,6 +45,9 @@ pub struct RdpConnectionParams {
     /// Microphone from the browser (#37).
     pub enable_microphone: bool,
     pub keyboard_layout: Option<String>,
+    /// Single app (#11): program started instead of the desktop, and its starting folder.
+    pub app_program: Option<String>,
+    pub app_folder: Option<String>,
 }
 
 /// Binary packet type for audio sent to the browser: `[0x10, PCM s16le stereo 44.1 kHz ...]`.
@@ -590,6 +593,29 @@ pub async fn handle_rdp_session(socket: WebSocket, params: RdpConnectionParams) 
             Some(ironrdp_cliprdr::Cliprdr::new(Box::new(backend_for_factory.clone())))
         });
 
+    // Single app (#11): a RemoteApp session that starts one program instead of the desktop.
+    if let Some(program) = params.app_program.as_deref() {
+        info!("RDP Gateway: single app session (RemoteApp)");
+        let app = super::rdp_remote_app::AppSpec::parse(program, params.app_folder.as_deref().unwrap_or(""));
+        let notify_tx = ws_out_tx.clone();
+        let events: super::rdp_remote_app::AppEvents = Arc::new(move |ev| {
+            let msg = match ev {
+                super::rdp_remote_app::AppEvent::Started => json!({ "type": "app", "started": true }),
+                super::rdp_remote_app::AppEvent::Failed(message) => json!({ "type": "app", "started": false, "message": message }),
+            };
+            let _ = notify_tx.try_send(Message::Text(msg.to_string()));
+        });
+        let (w, h) = (params.width.max(640), params.height.max(480));
+        // No taskbar in an app session: the browser offers a button for minimised windows.
+        let minimized_tx = ws_out_tx.clone();
+        config_builder = config_builder.with_remote_app_minimized(move |n| {
+            let _ = minimized_tx.try_send(Message::Text(json!({ "type": "app", "minimized": n }).to_string()));
+        });
+        config_builder = config_builder.with_remote_app(true).with_static_channel(move |_ps| {
+            Some(super::rdp_remote_app::RemoteAppChannel::new(app.clone(), w, h, events.clone()))
+        });
+    }
+
     if let Some(dom) = &parsed_domain {
         if !dom.trim().is_empty() {
             config_builder = config_builder.with_domain(dom.trim());
@@ -914,6 +940,9 @@ pub async fn handle_rdp_session(socket: WebSocket, params: RdpConnectionParams) 
                         } else if msg_type == Some("refresh") {
                             // A viewer joined a shared session (#32): redraw everything once.
                             let _ = input_sender_rx.send(RdpInputEvent::RefreshScreen);
+                        } else if msg_type == Some("app_restore") {
+                            // Single app (#11): bring back minimised windows (no taskbar there).
+                            let _ = input_sender_rx.send(RdpInputEvent::RestoreAppWindows);
                         } else if msg_type == Some("visibility") {
                             // Hidden tab or pane (#7): Windows stops sending screen updates until shown.
                             if let Some(visible) = val.get("visible").and_then(|v| v.as_bool()) {

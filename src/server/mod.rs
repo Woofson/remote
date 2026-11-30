@@ -3032,6 +3032,8 @@ pub async fn ws_tunnel_handler(
                 let mut enable_printing = false;
                 let mut enable_microphone = false;
                 let mut keyboard_layout = None;
+                let mut app_program = None;
+                let mut app_folder = None;
 
                 if let Ok(settings) = serde_json::from_str::<serde_json::Value>(&conn_rec.settings_json) {
                     if let Some(ic) = settings.get("ignore_cert").and_then(|v| v.as_bool()) {
@@ -3083,6 +3085,11 @@ pub async fn ws_tunnel_handler(
                             keyboard_layout = Some(kl.trim().to_string());
                         }
                     }
+                    // Single app (#11): Windows starts this program instead of the desktop.
+                    app_program = rdp_app_text(&settings, "app_program");
+                    if app_program.is_some() {
+                        app_folder = rdp_app_text(&settings, "app_folder");
+                    }
                 }
 
                 // The browser sends the layout it resolved ("auto" becomes a real layout there).
@@ -3124,6 +3131,8 @@ pub async fn ws_tunnel_handler(
                         None
                     },
                     keyboard_layout,
+                    app_program,
+                    app_folder,
                 };
                 handle_rdp_session(socket, params).await;
             }
@@ -3188,4 +3197,14 @@ pub async fn static_file_handler(uri: axum::http::Uri) -> Response {
             .body(Body::from("404 Not Found"))
             .unwrap()
     }
+}
+
+/// A single-app setting (#11): trimmed, non-empty, at most 512 characters, no line breaks.
+fn rdp_app_text(settings: &Value, key: &str) -> Option<String> {
+    settings
+        .get(key)
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.chars().count() <= 512 && !s.contains(['\r', '\n', '\0']))
+        .map(str::to_string)
 }

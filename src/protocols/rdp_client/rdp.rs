@@ -89,6 +89,8 @@ pub enum RdpInputEvent {
     /// Remote addition: ask the server to redraw the whole screen (Refresh Rect PDU), for a
     /// viewer who joins a shared session (#32).
     RefreshScreen,
+    /// Remote addition (#11): bring back the minimised windows of a RemoteApp session.
+    RestoreAppWindows,
 }
 
 // ── RdpClient ─────────────────────────────────────────────────────────────────
@@ -244,6 +246,8 @@ impl RdpClient {
                 &self.output_event_sender,
                 &mut self.input_event_receiver,
                 self.config.fake_events_interval,
+                self.config.channels.remote_app,
+                self.config.channels.remote_app_minimized.clone(),
             )
             .await
             {
@@ -558,8 +562,16 @@ where
 
     let upgraded = ironrdp_tokio::mark_as_upgraded(should_upgrade, &mut connector);
 
-    // Remote addition (#37): marks the Client Info PDU "can capture audio" when the microphone is on.
-    let tls_stream = super::audio_capture::AudioCaptureFlag::new(tls_stream, config.channels.audio_capture);
+    // Remote additions: mark the Client Info PDU "can capture audio" when the microphone is on
+    // (#37), and ask for a RemoteApp session for single apps (#11).
+    let mut add_flags = 0;
+    if config.channels.audio_capture {
+        add_flags |= super::audio_capture::INFO_AUDIOCAPTURE;
+    }
+    if config.channels.remote_app {
+        add_flags |= super::audio_capture::INFO_RAIL;
+    }
+    let tls_stream = super::audio_capture::AudioCaptureFlag::with_options(tls_stream, add_flags, config.channels.remote_app);
     let erased_stream: Box<dyn AsyncReadWrite + Unpin + Send + Sync> = Box::new(tls_stream);
     let mut upgraded_framed = ironrdp_tokio::TokioFramed::new_with_leftover(erased_stream, leftover_bytes);
 
@@ -730,14 +742,29 @@ enum RdpControlFlow {
     TerminatedGracefully(GracefulDisconnectReason),
 }
 
+/// Remote addition (#11): RemoteApp channel messages ("rail"), ready to write.
+fn rail_frame(active_stage: &mut ironrdp_session::ActiveStage, pdus: Vec<Vec<u8>>) -> SessionResult<Vec<u8>> {
+    let messages = pdus
+        .into_iter()
+        .map(|pdu| SvcMessage::from(pdu).with_flags(ironrdp_svc::ChannelFlags::SHOW_PROTOCOL))
+        .collect();
+    let messages = ironrdp_svc::SvcProcessorMessages::<crate::protocols::rdp_remote_app::RemoteAppChannel>::new(messages);
+    active_stage.process_svc_processor_messages(messages)
+}
+
 async fn active_session(
     framed: UpgradedFramed,
     connection_result: ConnectionResult,
     output_event_sender: &mpsc::Sender<RdpOutputEvent>,
     input_event_receiver: &mut mpsc::UnboundedReceiver<RdpInputEvent>,
     fake_events_interval: Option<Duration>,
+    remote_app: bool,
+    minimized_hook: Option<super::config::MinimizedHook>,
 ) -> SessionResult<RdpControlFlow> {
     let (mut reader, mut writer) = split_tokio_framed(framed);
+    // Remote addition (#11): in a RemoteApp session, blank the picture outside the app's windows.
+    let mut windows = remote_app.then(super::rail_windows::WindowTracker::new);
+    let mut minimized_seen = 0usize;
     let desktop_size = connection_result.desktop_size;
     let mut image = DecodedImage::new(PixelFormat::RgbA32, desktop_size.width, desktop_size.height);
 
@@ -769,10 +796,14 @@ async fn active_session(
         fake_events_interval.map(|interval| tokio::time::interval(core::cmp::max(interval, Duration::from_secs(1))));
 
     let disconnect_reason = 'outer: loop {
-        let outputs = tokio::select! {
+        let mut windows_changed = false;
+        let mut outputs = tokio::select! {
             frame = reader.read_pdu() => {
                 let (action, payload) = frame.map_err(|e| ironrdp_session::custom_err!("read frame", e))?;
                 trace!(?action, frame_length = payload.len(), "Frame received");
+                if let Some(tracker) = windows.as_mut() {
+                    windows_changed = action == ironrdp_pdu::Action::FastPath && tracker.feed(&payload);
+                }
                 active_stage.process(&mut image, action, &payload)?
             }
             input_event = input_event_receiver.recv() => {
@@ -802,12 +833,31 @@ async fn active_session(
                     }
                     RdpInputEvent::FastPath(events) => {
                         trace!(?events);
+                        // Remote addition (#11): in a RemoteApp session the client activates
+                        // windows; a button press activates the window under the pointer
+                        // (Client Activate PDU, MS-RDPERP 2.2.2.6.1), before the press itself.
+                        let mut activate = None;
                         for event in &events {
                             if let FastPathInputEvent::MouseEvent(mouse) = event {
                                 last_mouse_pos = (mouse.x_position, mouse.y_position);
+                                let pressed = mouse.flags.contains(PointerFlags::DOWN)
+                                    && mouse.flags.intersects(PointerFlags::LEFT_BUTTON | PointerFlags::RIGHT_BUTTON);
+                                if pressed {
+                                    activate = windows
+                                        .as_ref()
+                                        .and_then(|t| t.window_at(i32::from(mouse.x_position), i32::from(mouse.y_position)));
+                                }
                             }
                         }
-                        active_stage.process_fastpath_input(&mut image, &events)?
+                        let mut outputs = Vec::new();
+                        if let Some(id) = activate {
+                            let mut pdu = vec![0x02, 0x00, 0x09, 0x00];
+                            pdu.extend_from_slice(&id.to_le_bytes());
+                            pdu.push(1);
+                            outputs.push(ActiveStageOutput::ResponseFrame(rail_frame(&mut active_stage, vec![pdu])?));
+                        }
+                        outputs.extend(active_stage.process_fastpath_input(&mut image, &events)?);
+                        outputs
                     }
                     RdpInputEvent::Close => {
                         active_stage.graceful_shutdown()?
@@ -853,6 +903,24 @@ async fn active_session(
                         } else {
                             warn!("Clipboard event received, but Cliprdr is not available");
                             Vec::new()
+                        }
+                    }
+                    RdpInputEvent::RestoreAppWindows => {
+                        // Client System Command PDU (MS-RDPERP 2.2.2.6.1): SC_RESTORE per window.
+                        let ids = windows.as_ref().map(|t| t.minimized()).unwrap_or_default();
+                        if ids.is_empty() {
+                            Vec::new()
+                        } else {
+                            let pdus = ids
+                                .iter()
+                                .map(|id| {
+                                    let mut pdu = vec![0x04, 0x00, 0x0A, 0x00];
+                                    pdu.extend_from_slice(&id.to_le_bytes());
+                                    pdu.extend_from_slice(&0xF120u16.to_le_bytes());
+                                    pdu
+                                })
+                                .collect();
+                            vec![ActiveStageOutput::ResponseFrame(rail_frame(&mut active_stage, pdus)?)]
                         }
                     }
                     RdpInputEvent::SuppressOutput(pause) => {
@@ -938,6 +1006,26 @@ async fn active_session(
             }
         };
 
+        if windows_changed {
+            if let (Some(tracker), Some(hook)) = (windows.as_ref(), minimized_hook.as_ref()) {
+                let n = tracker.minimized().len();
+                if n != minimized_seen {
+                    minimized_seen = n;
+                    (hook.0)(n);
+                }
+            }
+        }
+
+        // A window moved or closed without new pixels: send the picture again, blanked.
+        if windows_changed && !outputs.iter().any(|o| matches!(o, ActiveStageOutput::GraphicsUpdate(_))) {
+            outputs.push(ActiveStageOutput::GraphicsUpdate(ironrdp_pdu::geometry::InclusiveRectangle {
+                left: 0,
+                top: 0,
+                right: image.width().saturating_sub(1),
+                bottom: image.height().saturating_sub(1),
+            }));
+        }
+
         for out in outputs {
             match out {
                 ActiveStageOutput::ResponseFrame(frame) => writer
@@ -945,7 +1033,7 @@ async fn active_session(
                     .await
                     .map_err(|e| ironrdp_session::custom_err!("write response", e))?,
                 ActiveStageOutput::GraphicsUpdate(_region) => {
-                    let buffer: Vec<u32> = image
+                    let mut buffer: Vec<u32> = image
                         .data()
                         .chunks_exact(4)
                         .map(|pixel| {
@@ -955,6 +1043,9 @@ async fn active_session(
                             u32::from_be_bytes([0, r, g, b])
                         })
                         .collect();
+                    if let Some(tracker) = windows.as_mut() {
+                        tracker.blank_outside(&mut buffer, image.width(), image.height(), last_mouse_pos);
+                    }
                     output_event_sender
                         .send(RdpOutputEvent::Image {
                             buffer,

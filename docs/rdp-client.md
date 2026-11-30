@@ -50,6 +50,17 @@ the engine is carried inside the `remoted` crate instead.
     change; covered by a test that decodes the PDU). The microphone channel itself
     (AUDIO_INPUT, MS-RDPEAI) is Remote code in `src/protocols/rdp_mic.rs`, attached
     with `with_dvc`.
+  - `ConfigBuilder::with_remote_app(true)` asks for a RemoteApp session (#11). The
+    same wrapper in `audio_capture.rs` adds INFO_RAIL to the Client Info PDU and
+    re-encodes every Confirm Active PDU with the Remote Programs and Window List
+    capability sets (tested by decoding both). `rail_windows.rs` reads the window
+    orders from the Fast-Path updates (read only; the session still ignores them)
+    and `active_session` blanks the picture outside the visible windows, so moved
+    and closed windows leave no trails; the floating language bar is left out. The
+    RemoteApp channel itself ("rail", MS-RDPERP: handshake, system parameters,
+    Client Execute, Execute Result) is Remote code in `src/protocols/rdp_remote_app.rs`,
+    attached with `with_static_channel`. Windows moves and sizes windows itself
+    (the client status does not allow local move/size).
 
 Known upstream issue: during the Deactivation-Reactivation Sequence (Windows runs
 one after every resize) `active_session` rebuilds the fast-path processor with

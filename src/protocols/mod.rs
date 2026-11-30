@@ -11,6 +11,7 @@ pub mod rdp_client;
 pub mod rdp_drive;
 pub mod rdp_mic;
 pub mod rdp_print;
+pub mod rdp_remote_app;
 
 use serde::{Deserialize, Serialize};
 

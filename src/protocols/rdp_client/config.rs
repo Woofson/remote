@@ -212,6 +212,24 @@ pub struct ChannelConfig {
     /// Remote addition (#37): tell the server this client can capture audio, so Windows
     /// opens the microphone channel (AUDIO_INPUT, registered by the caller with `with_dvc`).
     pub audio_capture: bool,
+
+    /// Remote addition (#11): RemoteApp session (INFO_RAIL and the RemoteApp capability sets).
+    /// The caller registers the "rail" channel that starts the program.
+    pub remote_app: bool,
+
+    /// Remote addition (#11): told how many app windows are minimised (there is no taskbar
+    /// to bring them back, so the browser offers a button).
+    pub remote_app_minimized: Option<MinimizedHook>,
+}
+
+/// Called with the number of minimised RemoteApp windows whenever it changes.
+#[derive(Clone)]
+pub struct MinimizedHook(pub std::sync::Arc<dyn Fn(usize) + Send + Sync>);
+
+impl core::fmt::Debug for MinimizedHook {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("MinimizedHook")
+    }
 }
 
 #[cfg_attr(
@@ -236,6 +254,8 @@ impl Default for ChannelConfig {
             qoiz: true,
             external_audio: false,
             audio_capture: false,
+            remote_app: false,
+            remote_app_minimized: None,
         }
     }
 }
@@ -945,6 +965,20 @@ impl ConfigBuilder {
     #[must_use]
     pub fn with_audio_capture(mut self, enabled: bool) -> Self {
         self.channels.audio_capture = enabled;
+        self
+    }
+
+    /// Remote addition (#11): ask for a RemoteApp session instead of a desktop.
+    #[must_use]
+    pub fn with_remote_app(mut self, enabled: bool) -> Self {
+        self.channels.remote_app = enabled;
+        self
+    }
+
+    /// Remote addition (#11): get told how many app windows are minimised.
+    #[must_use]
+    pub fn with_remote_app_minimized(mut self, hook: impl Fn(usize) + Send + Sync + 'static) -> Self {
+        self.channels.remote_app_minimized = Some(MinimizedHook(std::sync::Arc::new(hook)));
         self
     }
 

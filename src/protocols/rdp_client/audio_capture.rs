@@ -1,34 +1,102 @@
-//! Remote addition (#37): tell Windows that this client can capture audio.
+//! Remote additions to two PDUs the connector builds internally and has no options for.
 //!
-//! Windows only opens the microphone channel (AUDIO_INPUT) for clients that set the
-//! INFO_AUDIOCAPTURE flag in the Client Info PDU (MS-RDPBCGR 2.2.1.11.1.1). The connector
-//! builds that PDU internally and has no option for the flag, so this wrapper around the
-//! encrypted connection sets the bit on the one outgoing Client Info PDU. Only that bit
-//! changes; no length changes, and it happens at most once per connection.
+//! - #37: Windows only opens the microphone channel (AUDIO_INPUT) for clients that set the
+//!   INFO_AUDIOCAPTURE flag in the Client Info PDU (MS-RDPBCGR 2.2.1.11.1.1).
+//! - #11: a RemoteApp session needs INFO_RAIL in the Client Info PDU, and the Remote Programs
+//!   and Window List capability sets in every Confirm Active PDU (MS-RDPERP 1.3.2.1).
+//!
+//! This wrapper around the encrypted connection sets the flag bits on the one outgoing Client
+//! Info PDU (only those bits change, no length change, at most once per connection) and, for
+//! RemoteApp, re-encodes each Confirm Active PDU with the two capability sets added.
 
 use core::pin::Pin;
 use core::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 /// INFO_AUDIOCAPTURE in the Client Info flags.
-const INFO_AUDIOCAPTURE: u32 = 0x0020_0000;
+pub const INFO_AUDIOCAPTURE: u32 = 0x0020_0000;
 /// SEC_INFO_PKT in the basic security header: marks the Client Info PDU.
 const SEC_INFO_PKT: u16 = 0x0040;
 /// SEC_ENCRYPT: standard RDP encryption (never used with TLS); then the flags are not readable.
 const SEC_ENCRYPT: u16 = 0x0008;
 
+/// INFO_RAIL in the Client Info flags: the session hosts remote applications only.
+pub const INFO_RAIL: u32 = 0x0000_8000;
+
 pub struct AudioCaptureFlag<S> {
     inner: S,
-    /// Still looking for the Client Info PDU.
-    armed: bool,
-    /// The patched frame, while it is being written.
-    patched: Option<(Vec<u8>, usize)>,
+    /// Flags to add to the Client Info PDU; 0 once it was patched (or nothing to add).
+    add_flags: u32,
+    /// Add the RemoteApp capability sets to Confirm Active PDUs.
+    rail_caps: bool,
+    /// The patched frame, while it is being written: (bytes, written so far, length the caller offered).
+    patched: Option<(Vec<u8>, usize, usize)>,
 }
 
 impl<S> AudioCaptureFlag<S> {
-    pub fn new(inner: S, enabled: bool) -> Self {
-        Self { inner, armed: enabled, patched: None }
+    pub fn new(inner: S, audio_capture: bool) -> Self {
+        Self::with_options(inner, if audio_capture { INFO_AUDIOCAPTURE } else { 0 }, false)
     }
+
+    pub fn with_options(inner: S, add_flags: u32, rail_caps: bool) -> Self {
+        Self { inner, add_flags, rail_caps, patched: None }
+    }
+}
+
+/// Start of the MCS user data when `frame` is one whole TPKT + X.224 data + MCS Send Data
+/// Request frame.
+fn mcs_user_data_at(frame: &[u8]) -> Option<usize> {
+    if frame.len() < 18 || frame[0] != 3 {
+        return None;
+    }
+    let tpkt_len = u16::from_be_bytes([frame[2], frame[3]]) as usize;
+    if tpkt_len != frame.len() || frame[4] != 2 || frame[5] != 0xF0 || frame[6] != 0x80 || frame[7] >> 2 != 25 {
+        return None;
+    }
+    let (len, data) = if frame[13] & 0x80 != 0 {
+        ((((frame[13] & 0x7F) as usize) << 8) | frame[14] as usize, 15)
+    } else {
+        (frame[13] as usize, 14)
+    };
+    (data + len == frame.len()).then_some(data)
+}
+
+/// Capability set bodies (without the 4-byte header) for RemoteApp (MS-RDPERP 2.2.1.1).
+fn rail_capability_sets() -> [ironrdp_pdu::rdp::capability_sets::CapabilitySet; 2] {
+    use ironrdp_pdu::rdp::capability_sets::CapabilitySet;
+    // RailSupportLevel: TS_RAIL_LEVEL_SUPPORTED, and DOCKED_LANGBAR_SUPPORTED so Windows does
+    // not show its floating language bar (the client asks for it hidden).
+    let rail = 0x0000_0003u32.to_le_bytes().to_vec();
+    // WndSupportLevel TS_WINDOW_LEVEL_SUPPORTED, NumIconCaches 3, NumIconCacheEntries 12.
+    let mut window = 0x0000_0001u32.to_le_bytes().to_vec();
+    window.push(3);
+    window.extend_from_slice(&12u16.to_le_bytes());
+    [CapabilitySet::Rail(rail), CapabilitySet::WindowList(window)]
+}
+
+/// If `frame` is a Confirm Active PDU, the same PDU re-encoded with the RemoteApp capability sets.
+fn with_rail_capabilities(frame: &[u8]) -> Option<Vec<u8>> {
+    use ironrdp_pdu::mcs::SendDataRequest;
+    use ironrdp_pdu::rdp::capability_sets::CapabilitySet;
+    use ironrdp_pdu::rdp::headers::{ShareControlHeader, ShareControlPdu};
+    use ironrdp_pdu::x224::X224;
+
+    let data = mcs_user_data_at(frame)?;
+    // Share Control Header: totalLength, then pduType (low 4 bits 3 = Confirm Active).
+    if frame.len() < data + 4 || u16::from_le_bytes([frame[data + 2], frame[data + 3]]) & 0x000F != 0x3 {
+        return None;
+    }
+    let request: X224<SendDataRequest<'_>> = ironrdp_core::decode(frame).ok()?;
+    let mut header: ShareControlHeader = ironrdp_core::decode(&request.0.user_data).ok()?;
+    let ShareControlPdu::ClientConfirmActive(confirm) = &mut header.share_control_pdu else {
+        return None;
+    };
+    let sets = &mut confirm.pdu.capability_sets;
+    sets.retain(|c| !matches!(c, CapabilitySet::Rail(_) | CapabilitySet::WindowList(_)));
+    sets.extend(rail_capability_sets());
+    let mut buf = ironrdp_core::WriteBuf::new();
+    ironrdp_connector::encode_send_data_request(request.0.initiator_id, request.0.channel_id, &header, &mut buf).ok()?;
+    Some(buf.into_inner())
 }
 
 /// If `frame` is one whole Client Info PDU (TPKT + X.224 data + MCS Send Data Request +
@@ -65,26 +133,37 @@ fn client_info_flags_at(frame: &[u8]) -> Option<usize> {
 impl<S: AsyncWrite + Unpin> AsyncWrite for AudioCaptureFlag<S> {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
         let this = &mut *self;
-        if this.patched.is_none() && this.armed {
+        if this.patched.is_none() && this.add_flags != 0 {
             if let Some(at) = client_info_flags_at(buf) {
                 let mut copy = buf.to_vec();
-                let flags = u32::from_le_bytes([copy[at], copy[at + 1], copy[at + 2], copy[at + 3]]) | INFO_AUDIOCAPTURE;
+                let flags = u32::from_le_bytes([copy[at], copy[at + 1], copy[at + 2], copy[at + 3]]) | this.add_flags;
                 copy[at..at + 4].copy_from_slice(&flags.to_le_bytes());
-                this.armed = false;
-                this.patched = Some((copy, 0));
+                this.add_flags = 0;
+                this.patched = Some((copy, 0, buf.len()));
             }
         }
-        if let Some((copy, done)) = this.patched.as_mut() {
-            // The caller re-offers the same bytes until they are all written.
+        if this.patched.is_none() && this.rail_caps {
+            if let Some(copy) = with_rail_capabilities(buf) {
+                this.patched = Some((copy, 0, buf.len()));
+            }
+        }
+        if let Some((copy, done, offered)) = this.patched.as_mut() {
+            // The caller re-offers the rest of its bytes until all are written. The patched
+            // frame may be longer, so report progress in the caller's bytes: nothing until the
+            // last piece of the patched frame is out, then all of them.
             let n = match Pin::new(&mut this.inner).poll_write(cx, &copy[*done..]) {
+                Poll::Ready(Ok(0)) => return Poll::Ready(Ok(0)),
                 Poll::Ready(Ok(n)) => n,
                 other => return other,
             };
             *done += n;
             if *done >= copy.len() {
+                let offered = *offered;
                 this.patched = None;
+                return Poll::Ready(Ok(offered));
             }
-            return Poll::Ready(Ok(n));
+            cx.waker().wake_by_ref();
+            return Poll::Pending;
         }
         Pin::new(&mut this.inner).poll_write(cx, buf)
     }
@@ -180,5 +259,62 @@ mod tests {
         assert!(!decode_flags(&out[info.len()..]).contains(ClientInfoFlags::AUDIO_CAPTURE));
         let out = send_through(false, std::slice::from_ref(&info)).await;
         assert_eq!(out, info);
+    }
+
+    fn confirm_active_frame() -> Vec<u8> {
+        use ironrdp_pdu::rdp::capability_sets::{CapabilitySet, ClientConfirmActive, DemandActive};
+        use ironrdp_pdu::rdp::headers::{encode_share_control, ShareControlPdu};
+        let pdu = ShareControlPdu::ClientConfirmActive(ClientConfirmActive {
+            originator_id: 1002,
+            pdu: DemandActive {
+                source_descriptor: "MSTSC".into(),
+                capability_sets: vec![CapabilitySet::ColorCache(vec![6, 0, 0, 0])],
+            },
+        });
+        let mut buf = WriteBuf::new();
+        encode_share_control(1007, 1003, 0x1_03EA, pdu, &mut buf).unwrap();
+        buf.into_inner()
+    }
+
+    fn capability_sets(frame: &[u8]) -> Vec<ironrdp_pdu::rdp::capability_sets::CapabilitySet> {
+        use ironrdp_pdu::mcs::SendDataRequest;
+        use ironrdp_pdu::rdp::headers::{ShareControlHeader, ShareControlPdu};
+        use ironrdp_pdu::x224::X224;
+        let request: X224<SendDataRequest<'_>> = ironrdp_core::decode(frame).unwrap();
+        assert_eq!((request.0.initiator_id, request.0.channel_id), (1007, 1003));
+        let header: ShareControlHeader = ironrdp_core::decode(&request.0.user_data).unwrap();
+        assert_eq!(header.share_id, 0x1_03EA);
+        match header.share_control_pdu {
+            ShareControlPdu::ClientConfirmActive(c) => c.pdu.capability_sets,
+            other => panic!("not a Confirm Active: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn remote_app_flag_and_capabilities_are_added() {
+        use ironrdp_pdu::rdp::capability_sets::CapabilitySet;
+        let info = client_info_frame("alice");
+        let confirm = confirm_active_frame();
+        let mut w = AudioCaptureFlag::with_options(Vec::new(), INFO_RAIL, true);
+        w.write_all(&info).await.unwrap();
+        w.write_all(&confirm).await.unwrap();
+        // A second Confirm Active (after a resize) is patched as well.
+        w.write_all(&confirm).await.unwrap();
+        let out = w.inner;
+
+        assert_eq!(decode_flags(&out[..info.len()]).bits() & INFO_RAIL, INFO_RAIL);
+        let rest = &out[info.len()..];
+        let first_len = u16::from_be_bytes([rest[2], rest[3]]) as usize;
+        for frame in [&rest[..first_len], &rest[first_len..]] {
+            let sets = capability_sets(frame);
+            assert!(sets.iter().any(|c| matches!(c, CapabilitySet::ColorCache(_))), "existing sets kept");
+            assert!(sets.iter().any(|c| matches!(c, CapabilitySet::Rail(v) if v == &3u32.to_le_bytes())));
+            assert!(sets.iter().any(|c| matches!(c, CapabilitySet::WindowList(v) if v.len() == 7)));
+        }
+
+        // Without RemoteApp nothing changes.
+        let mut w = AudioCaptureFlag::new(Vec::new(), false);
+        w.write_all(&confirm).await.unwrap();
+        assert_eq!(w.inner, confirm);
     }
 }

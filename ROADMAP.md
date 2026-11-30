@@ -46,7 +46,7 @@ Day-to-day planning lives in [GitHub Issues](https://github.com/Woofson/remote/i
 ## Next: VDI
 
 1. **Launcher page**: desktops and apps as tiles, following existing permissions ([#10](https://github.com/Woofson/remote/issues/10)).
-2. **Individual apps**: Windows apps first (one app per session), Linux apps next, Windows RemoteApp windows later ([#11](https://github.com/Woofson/remote/issues/11)).
+2. **Individual apps**: Windows apps through RemoteApp (built: one program instead of the desktop, under Apps on Home); next each app window as its own floating window, then Linux apps ([#11](https://github.com/Woofson/remote/issues/11)).
 
 Builds on the Proxmox integration (#9), pools (#39), tabs (#7) and floating windows (#8).
 

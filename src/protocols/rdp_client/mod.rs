@@ -23,8 +23,10 @@
 pub mod config;
 pub mod rdp;
 
-/// Remote addition (#37).
+/// Remote additions (#37, #11).
 mod audio_capture;
+/// Remote addition (#11).
+mod rail_windows;
 #[cfg(all(windows, all()))]
 mod clipboard;
 
