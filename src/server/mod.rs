@@ -209,6 +209,11 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/vm-states", get(vms::api_vm_states))
         .route("/api/launcher", get(launcher::api_get_launcher))
         .route("/api/admin/launcher", put(launcher::api_set_launcher))
+        .route(
+            "/api/home-backgrounds",
+            post(launcher::api_upload_background).layer(DefaultBodyLimit::max(launcher::MAX_BACKGROUND + 64 * 1024)),
+        )
+        .route("/api/home-backgrounds/:file", get(launcher::api_background_file))
         .route("/api/admin/vm-servers", get(vms::api_list_vm_servers).post(vms::api_create_vm_server))
         .route("/api/admin/vm-servers/test", post(vms::api_test_vm_server))
         .route("/api/admin/vm-servers/:id", put(vms::api_update_vm_server).delete(vms::api_delete_vm_server))
@@ -2678,6 +2683,18 @@ pub async fn api_set_preferences(
     if update.contains_key("launcher_custom") && !state.db.can_customize(&claims.sub) {
         update.remove("launcher_custom");
     }
+    // The Home page's look: only known values (a picture address must be safe to show).
+    let custom_changed = update.contains_key("launcher_custom");
+    if let Some(Value::Object(custom)) = update.get_mut("launcher_custom") {
+        match launcher::clean_look(custom.get("look")) {
+            Value::Null => {
+                custom.remove("look");
+            }
+            look => {
+                custom.insert("look".into(), look);
+            }
+        }
+    }
     for (k, v) in update {
         if v.is_null() {
             prefs.remove(&k);
@@ -2693,6 +2710,9 @@ pub async fn api_set_preferences(
         .db
         .set_user_preferences(&claims.sub, &text)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))))?;
+    if custom_changed {
+        launcher::sweep_backgrounds(&state);
+    }
     Ok(Json(Value::Object(prefs)))
 }
 

@@ -75,13 +75,13 @@ fn branding_dir(state: &AppState) -> std::path::PathBuf {
 }
 
 /// Stored names are `<sha256>.<png|jpg|webp>`; nothing else is ever read or written.
-fn valid_file_name(name: &str) -> bool {
+pub(super) fn valid_file_name(name: &str) -> bool {
     let Some((hash, ext)) = name.split_once('.') else { return false };
     hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) && matches!(ext, "png" | "jpg" | "webp")
 }
 
 /// Image type from the file's first bytes (not from its name or the browser's claim).
-fn sniff_image(bytes: &[u8]) -> Option<&'static str> {
+pub(super) fn sniff_image(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("png")
     } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {

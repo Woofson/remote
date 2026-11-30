@@ -40,15 +40,16 @@ Day-to-day planning lives in [GitHub Issues](https://github.com/Woofson/remote/i
 - Responsive remote desktops over slow internet links ([#40](https://github.com/Woofson/remote/issues/40)).
 - VDI on Proxmox: power state, start or resume on connect, shut down or pause when idle, users starting their own VM, pools of VMs ([#9](https://github.com/Woofson/remote/issues/9)).
 - Built-in HTTPS and visible direct links ([#41](https://github.com/Woofson/remote/issues/41)).
+- Home page: desktops, apps and terminals as tiles, arranged by admins and customised by users, with their own background and tile layout ([#10](https://github.com/Woofson/remote/issues/10)).
+- Single Windows apps through RemoteApp: one program instead of the whole desktop ([#11](https://github.com/Woofson/remote/issues/11), first step).
 
 ---
 
 ## Next: VDI
 
-1. **Launcher page**: desktops and apps as tiles, following existing permissions ([#10](https://github.com/Woofson/remote/issues/10)).
-2. **Individual apps**: Windows apps through RemoteApp (built: one program instead of the desktop, under Apps on Home); next each app window as its own floating window, then Linux apps ([#11](https://github.com/Woofson/remote/issues/11)).
+1. **Individual apps, continued**: each app window as its own floating window, polish of the RemoteApp sessions, then Linux apps ([#11](https://github.com/Woofson/remote/issues/11)).
 
-Builds on the Proxmox integration (#9), pools (#39), tabs (#7) and floating windows (#8).
+Builds on the Proxmox integration (#9), pools (#39), the Home page (#10), tabs (#7) and floating windows (#8).
 
 ## Waiting for confirmation on real machines
 

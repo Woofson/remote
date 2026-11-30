@@ -667,6 +667,14 @@ impl Database {
         Ok(prefs.unwrap_or_else(|| "{}".to_string()))
     }
 
+    /// Everyone's saved preferences (JSON object text), e.g. to see which files are still used.
+    pub fn all_user_preferences(&self) -> SqlResult<Vec<String>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare("SELECT prefs FROM user_preferences")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect()
+    }
+
     pub fn set_user_preferences(&self, user_id: &str, prefs: &str) -> SqlResult<()> {
         self.conn.lock().execute(
             "INSERT INTO user_preferences (user_id, prefs) VALUES (?1, ?2)

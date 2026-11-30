@@ -8805,17 +8805,156 @@ function launcherTile(c) {
     </div>`;
 }
 
+// ---- Home page look: background, tile alignment and size ----
+const LAUNCHER_LOOK_DEFAULT = { bg: 'plain', align: 'left', size: 'normal' };
+
+/** The look in use: while arranging the draft; otherwise the user's own, else the admins'. */
+function launcherLook() {
+  if (launcherDraft && launcherDraft.look) return { ...LAUNCHER_LOOK_DEFAULT, ...launcherDraft.look };
+  const custom = launcherCustom();
+  const look = (custom && custom.look) || (state.launcher && state.launcher.look) || {};
+  return { ...LAUNCHER_LOOK_DEFAULT, ...look };
+}
+
+/** Where the browser loads a background from: an uploaded picture or a safe http(s) address. */
+function launcherImageUrl(image) {
+  if (typeof image !== 'string') return null;
+  const up = /^upload:([0-9a-f]{64}\.(?:png|jpg|webp))$/.exec(image);
+  if (up) return `api/home-backgrounds/${up[1]}`;
+  if (/^https?:\/\/[^\s"'()\\<>]{1,2040}$/.test(image)) return image;
+  return null;
+}
+
+let launcherBgFailed = null; // a picture address that could not be loaded (falls back to plain)
+
+function applyLauncherLook() {
+  const el = document.getElementById('launcher');
+  if (!el) return;
+  const look = launcherLook();
+  const url = look.bg === 'image' ? launcherImageUrl(look.image) : null;
+  el.classList.toggle('look-glow', look.bg === 'glow');
+  el.classList.toggle('look-image', !!url && url !== launcherBgFailed);
+  el.classList.toggle('align-center', look.align === 'center');
+  el.classList.toggle('align-right', look.align === 'right');
+  el.classList.toggle('size-small', look.size === 'small');
+  el.classList.toggle('size-large', look.size === 'large');
+  if (url && el.dataset.bg !== url) {
+    el.dataset.bg = url;
+    el.style.setProperty('--launcher-bg', `url("${url}")`);
+    // A picture that cannot be loaded leaves the plain background instead of a dark box.
+    const probe = new Image();
+    probe.onload = () => { if (launcherBgFailed === url) { launcherBgFailed = null; applyLauncherLook(); } };
+    probe.onerror = () => {
+      launcherBgFailed = url;
+      applyLauncherLook();
+      const note = document.getElementById('look-image-note');
+      if (note) note.textContent = 'This picture could not be loaded; the plain background is shown.';
+    };
+    probe.src = url;
+  } else if (!url) {
+    delete el.dataset.bg;
+    el.style.removeProperty('--launcher-bg');
+  }
+}
+
+/** The look dialog while arranging: changes show at once and are kept with Save. */
+function openLauncherLook() {
+  if (!launcherDraft) return;
+  document.getElementById('launcher-look')?.remove();
+  const look = launcherDraft.look;
+  const overlay = document.createElement('div');
+  overlay.id = 'launcher-look';
+  overlay.className = 'modal-overlay';
+  overlay.style.cssText = 'display:flex; z-index:1400;';
+  const choice = (key, value, label) => `<button type="button" class="btn btn-secondary btn-sm" data-look="${key}" data-value="${value}">${label}</button>`;
+  overlay.innerHTML = `
+    <div class="modal-box ui-dialog-box" role="dialog" aria-modal="true" aria-label="Home page look">
+      <div class="ui-dialog-header"><span class="modal-title">Look of the Home page</span></div>
+      <div class="ui-dialog-body">
+        <p class="ui-dialog-message">${launcherArrange === 'user' ? 'Only on your own Home page.' : 'For everyone who has not chosen their own.'} Kept when you press Save.</p>
+        <label class="look-label">Background</label>
+        <div class="look-row">${choice('bg', 'plain', 'Plain')}${choice('bg', 'glow', 'Glow')}${choice('bg', 'image', 'Picture')}</div>
+        <div id="look-image-box">
+          <div class="look-row">
+            <button type="button" class="btn btn-secondary btn-sm" id="look-upload">Upload picture…</button>
+            <input type="file" id="look-file" accept="image/png,image/jpeg,image/webp" hidden />
+            <input type="url" id="look-url" class="form-input" placeholder="or a picture address: https://…" style="flex:1; min-width:180px;" />
+          </div>
+          <div class="look-preview" id="look-preview"></div>
+          <div class="text-sm text-muted" id="look-image-note" style="margin-top:4px;"></div>
+        </div>
+        <label class="look-label">Tile alignment</label>
+        <div class="look-row">${choice('align', 'left', 'Left')}${choice('align', 'center', 'Centre')}${choice('align', 'right', 'Right')}</div>
+        <label class="look-label">Tile size</label>
+        <div class="look-row">${choice('size', 'small', 'Small')}${choice('size', 'normal', 'Normal')}${choice('size', 'large', 'Large')}</div>
+      </div>
+      <div class="ui-dialog-footer">
+        <button type="button" class="btn btn-accent" id="look-done">Done</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const urlInput = overlay.querySelector('#look-url');
+  urlInput.value = look.image && !String(look.image).startsWith('upload:') ? look.image : '';
+  const refresh = () => {
+    const cur = { ...LAUNCHER_LOOK_DEFAULT, ...look };
+    overlay.querySelectorAll('[data-look]').forEach((b) => b.classList.toggle('on', cur[b.dataset.look] === b.dataset.value));
+    overlay.querySelector('#look-image-box').hidden = cur.bg !== 'image';
+    const url = launcherImageUrl(look.image);
+    overlay.querySelector('#look-preview').style.backgroundImage = url ? `url("${url}")` : '';
+    overlay.querySelector('#look-image-note').textContent = !look.image
+      ? 'Upload a picture or paste an address.'
+      : launcherBgFailed === url ? 'This picture could not be loaded; the plain background is shown.' : '';
+    applyLauncherLook();
+  };
+  const touch = () => { launcherDraft.lookTouched = true; refresh(); };
+  overlay.querySelectorAll('[data-look]').forEach((b) => {
+    b.onclick = () => { look[b.dataset.look] = b.dataset.value; touch(); };
+  });
+  urlInput.addEventListener('change', () => {
+    const v = urlInput.value.trim();
+    if (!v) { delete look.image; touch(); return; }
+    if (!launcherImageUrl(v)) { showToast('Use a picture address starting with https:// (without spaces or quotes)', 'warning'); return; }
+    look.image = v;
+    look.bg = 'image';
+    touch();
+  });
+  overlay.querySelector('#look-upload').onclick = () => overlay.querySelector('#look-file').click();
+  overlay.querySelector('#look-file').onchange = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const blob = await brandShrinkImage(file, 2560, 1440, 'image/webp');
+      const form = new FormData();
+      form.append('file', blob, 'image');
+      const res = await apiFetch('api/home-backgrounds', { method: 'POST', body: form });
+      if (!res.ok) { showToast(await readError(res, 'Could not upload the picture'), 'danger'); return; }
+      look.image = (await res.json()).image;
+      look.bg = 'image';
+      urlInput.value = '';
+      touch();
+    } catch (err) {
+      showToast(String(err.message || err), 'danger');
+    }
+  };
+  const close = () => overlay.remove();
+  overlay.querySelector('#look-done').onclick = close;
+  overlay.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  refresh();
+}
+
 function renderLauncher() {
   const body = document.getElementById('launcher-body');
   if (!body) return;
+  applyLauncherLook();
   const admin = state.currentUser?.role === 'admin';
   document.getElementById('launcher-arrange-btn').hidden = !admin || !!launcherArrange;
   document.getElementById('launcher-customize-btn').hidden = !mayCustomizeHome() || !!launcherArrange;
   document.getElementById('launcher-arrange-bar').hidden = !launcherArrange;
   document.getElementById('launcher-reset-btn').hidden = launcherArrange !== 'user';
   document.getElementById('launcher-arrange-text').textContent = launcherArrange === 'user'
-    ? 'Your own Home page: drag tiles or use ‹ › to change the order, Hide what you do not use, Edit to change a title or icon. Only you see this.'
-    : 'For everyone: drag tiles or use ‹ › to change the order; Hide removes a tile from everyone\'s Home page. People who arranged their own Home page keep their order.';
+    ? 'Your own Home page: drag tiles or use ‹ › to change the order, Hide what you do not use, Edit to change a title or icon, Look… for the background and tiles. Only you see this.'
+    : 'For everyone: drag tiles or use ‹ › to change the order; Hide removes a tile from everyone\'s Home page. Look… sets the background and tiles. People who arranged their own Home page keep their order and look.';
   const openSel = document.getElementById('launcher-open');
   openSel.value = state.userPrefs?.launcher_open === 'window' && floatsAllowed() ? 'window' : 'workspace';
   openSel.closest('.launcher-open-wrap').hidden = !floatsAllowed();
@@ -8929,6 +9068,8 @@ function startLauncherArrange(mode = 'admin') {
     hidden: mode === 'admin' ? new Set((state.launcher && state.launcher.hidden) || []) : null,
     names: { ...(custom.names || {}) },
     icons: { ...(custom.icons || {}) },
+    look: { ...((mode === 'user' && custom.look) || (state.launcher && state.launcher.look) || {}) },
+    lookTouched: false,
   };
   if (mode === 'user') {
     launcherDraft.hidden = null;
@@ -8999,7 +9140,7 @@ function editLauncherTile(id) {
 }
 
 async function resetLauncherCustom() {
-  if (!(await uiConfirm('Go back to the Home page your administrator set up? Your own order, hidden tiles, titles and icons are removed. Pins stay.', { title: 'Reset Home page', okText: 'Reset' }))) return;
+  if (!(await uiConfirm('Go back to the Home page your administrator set up? Your own order, hidden tiles, titles, icons and look are removed. Pins stay.', { title: 'Reset Home page', okText: 'Reset' }))) return;
   saveLauncherPrefs({ launcher_custom: null });
   if (state.userPrefs) delete state.userPrefs.launcher_custom;
   launcherArrange = false;
@@ -9011,6 +9152,7 @@ async function resetLauncherCustom() {
 function cancelLauncherArrange() {
   launcherArrange = false;
   launcherDraft = null;
+  document.getElementById('launcher-look')?.remove();
   renderLauncher();
 }
 
@@ -9037,6 +9179,9 @@ async function saveLauncherArrange() {
     const hidden = [...launcherDraft.hidden].filter((id) => !adminHidden.has(id));
     const shown = [...adminHidden].filter((id) => !launcherDraft.hidden.has(id));
     const custom = { order: launcherDraft.order, hidden, shown, names: launcherDraft.names, icons: launcherDraft.icons };
+    // Keep an own look only once the user changed it, so later changes by the admins still apply.
+    const prev = launcherCustom();
+    if (launcherDraft.lookTouched || (prev && prev.look)) custom.look = launcherDraft.look;
     const res = await apiFetch('api/me/preferences', { method: 'PUT', body: JSON.stringify({ launcher_custom: custom }) });
     if (!res.ok) {
       showToast(await readError(res, 'Could not save your Home page'), 'danger');
@@ -9053,7 +9198,7 @@ async function saveLauncherArrange() {
     renderLauncher();
     return;
   }
-  const body = { order: launcherDraft.order, hidden: [...launcherDraft.hidden] };
+  const body = { order: launcherDraft.order, hidden: [...launcherDraft.hidden], look: launcherDraft.look };
   const res = await apiFetch('api/admin/launcher', { method: 'PUT', body: JSON.stringify(body) });
   if (!res.ok) {
     showToast(await readError(res, 'Could not save the Home page'), 'danger');

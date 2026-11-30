@@ -4,6 +4,30 @@ All notable changes to Remote are documented here. The project follows [Semantic
 
 ---
 
+## [0.26.0] - 2026-11-30
+
+### Upgrading from 0.25.0
+- Nothing to do. New settings and columns are created automatically; nothing changes for anyone until they use the new options.
+- Reload open browser tabs once (Ctrl+F5).
+- Single apps need one Windows setting on the machines that run them; see the [single-apps guide](docs/single-apps.md).
+
+### Added
+- **Home page** (#10): after sign-in, the desktops, apps and terminals you may use as tiles, grouped, with search, the power state of virtual machines and a power button where allowed. Opens in the workspace or a floating window; the Home button in the header brings it back.
+  - **Pins**: everyone pins favourites to the front.
+  - **Arrange for everyone** (admins): the order of the tiles, tiles hidden for everyone, and the look.
+  - **Customise** (users): their own order, hidden tiles, titles and icons (uploaded or from selfh.st). Admins decide per user whether they may (the **Own Home** column in Admin > Users, on by default). **Reset to default** returns to the admins' Home page.
+  - **Look**: background plain, a subtle glow like the login screen, or a picture (uploaded, or from a web address); tiles aligned left, centre or right; tile size small, normal or large. Set for everyone by admins, and per user by those who may customise.
+- **Single apps** (#11, [guide](docs/single-apps.md)): a connection can open one Windows program instead of the whole desktop (RemoteApp), on Windows 10/11 Pro and Windows Server. Only the program's windows are shown, with no taskbar or wallpaper; windows can be moved, resized and closed, a button brings back minimised windows, and closing the last window ends the session ("App closed", with Open again). Apps get their own group on the Home page. Programs that cannot be started are reported with the reason.
+- **Duplicate connections**: a button in the connections list makes a copy with the same settings and saved login (copied on the server) and opens it for editing. The copy belongs to whoever made it and starts without assignments.
+
+### Changed
+- The new-connection button in the header is half the size of the other header buttons.
+
+### Fixed
+- The header's menus (profile, tools) open above the Home page.
+
+---
+
 ## [0.25.0] - 2026-11-30
 
 ### Upgrading from 0.24.1
