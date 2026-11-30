@@ -1,0 +1,123 @@
+# Getting started
+
+From nothing to your first remote desktop in the browser, then the settings most people want next. Every step links to a detailed guide where there is one.
+
+## 1. Install
+
+Pick one.
+
+### Docker (recommended)
+
+```bash
+mkdir remote && cd remote
+docker run -d --name remote --restart unless-stopped \
+  -p 8088:8088 -e PUID=$(id -u) -e PGID=$(id -g) \
+  -v ./remote:/remote ghcr.io/woofson/remote:latest
+```
+
+Or download [`docker-compose.yml`](../docker-compose.yml) and run `docker compose up -d`.
+
+Everything Remote keeps ends up in the `./remote` folder: `config.toml`, the database, the secret key, files and recordings. Back up that one folder.
+
+### From crates.io
+
+Needs Rust (from [rustup.rs](https://rustup.rs)) and a few build tools. On Debian or Ubuntu: `sudo apt install build-essential cmake perl pkg-config libssl-dev zlib1g-dev`.
+
+```bash
+cargo install remoted
+mkdir ~/remote && cd ~/remote
+remoted
+```
+
+Remote keeps `config.toml` and the `data/` folder in the folder you start it from.
+
+### From source
+
+```bash
+git clone https://github.com/Woofson/remote.git
+cd remote
+cargo run --release
+```
+
+## 2. Sign in
+
+Open `http://<server>:8088` and sign in as **admin**. On first start Remote makes a random password, prints it in the console (`docker logs remote` for Docker) and saves it in `data/initial_admin_credentials.txt`. Right after signing in you choose your own password, and the file is deleted.
+
+Lost it? Run `remoted reset-admin-password` on the server (`docker exec remote remoted reset-admin-password` for Docker).
+
+## 3. Add your first connection
+
+Press **+** in the connections list.
+
+| To reach | Choose | Port | Notes |
+| :--- | :--- | :--- | :--- |
+| A Windows PC or server | RDP | 3389 | Turn on Remote Desktop in Windows (Settings > System > Remote Desktop). Windows Home cannot be reached over RDP. Log in with the Windows account; for a domain, `DOMAIN\user`. |
+| A Linux desktop | VNC or RDP | 5900 / 3389 | Needs a VNC server (for example the desktop's own screen sharing) or an RDP server on the Linux machine. |
+| A Linux server, router or switch | SSH | 22 | Password, key or OpenSSH certificate. |
+| Old network gear | Telnet | 23 | Not encrypted; use only on a trusted network. |
+| The Remote server itself | Local shell | | Already there as "Local Host Terminal" for admins. In Docker it opens a shell inside the container. |
+
+Fill in the host and login, press **Test connection** to check that the machine answers, and save. Then press **Connect**. Saved passwords are stored encrypted.
+
+On a slow internet connection, keep **Display > Picture over** on *Internet* (the default). On a fast local network, *Local network* gives the smoothest motion.
+
+## 4. Turn on https
+
+Browsers only allow copying to the clipboard, the microphone in remote desktops and installing Remote as an app on pages opened over https. Either:
+
+- put Remote behind a reverse proxy that does https: [reverse-proxy.md](reverse-proxy.md), or
+- let Remote do it itself. Add to `config.toml` and restart:
+
+  ```toml
+  [tls]
+  mode = "self-signed"
+  ```
+
+  Then open `https://<server>:8088`. Each device warns once about the certificate; compare the fingerprint with **Admin > Server** and accept it. Details: [https.md](https.md).
+
+  In Docker, add the address you use to reach the host, since the container does not know it: `names = ["192.168.1.10", "remote.home.lan"]`.
+
+## 5. Secure it before others use it
+
+- **Two-factor authentication**: Settings > Security for yourself; **Admin > Security** to require it per role.
+- **Email** (Admin > Email), so people can reset a forgotten password themselves.
+- **Back up** `data/remote.db` together with `data/secret.key`. Without the key, saved connection passwords cannot be unlocked.
+- Check the checklist in **Admin > Server**: it points out what still needs attention.
+
+## 6. Add people
+
+- **Admin > Users & Groups**: add users (Admin, Operator or Viewer) and groups.
+- Assign connections to users or groups in the connection editor's **Access** tab, with what they may do: connect, edit, clipboard, files, and power for virtual machines.
+- Or let people sign in with accounts they already have: **single sign-on** (`[oidc]` in `config.toml`) or **LDAP / Active Directory** (Admin > Directory).
+
+## 7. Optional extras
+
+| Feature | Where |
+| :--- | :--- |
+| Virtual machines on Proxmox: power state, start on connect, shut down or pause when idle, users starting their own VM | [virtual-machines.md](virtual-machines.md) |
+| Pools: several machines behind one entry, with load balancing | Connection editor, protocol *Pool* (admins) |
+| Wake-on-LAN before connecting | Connection editor, General tab |
+| Session recording | Connection editor, Access tab, or per group (admins); `[recording]` in `config.toml` |
+| Share a live session through a link | Share button in a session's toolbar |
+| Printing from Windows to a PDF, microphone, sound | Connection editor, Display tab (RDP) |
+| Files: your own folder and a shared folder, also inside RDP sessions | Files button in the header |
+| Branding of the login and lock screens | Admin > Branding |
+| Direct links for bookmarks and desktop shortcuts | The link button on a connection, or the connection editor |
+
+## Updating
+
+- **Docker**: `docker pull ghcr.io/woofson/remote:latest`, then recreate the container (`docker compose up -d`).
+- **crates.io**: `cargo install remoted` again, then restart.
+- **Source**: `git pull`, `cargo build --release`, restart.
+
+The database is updated automatically at start. Read the "Upgrading" notes in [CHANGELOG.md](../CHANGELOG.md) for anything to do by hand. Reload open browser tabs once after an update.
+
+## Something not working?
+
+- **Connection fails right away**: press **Test connection** in the editor. If the machine does not answer, check the address, the port and the firewall between the Remote server and the machine (in Docker: between the container and the machine).
+- **RDP shows a certificate or login error**: check the username (`DOMAIN\user` for a domain) and that Remote Desktop is on. Network Level Authentication is supported.
+- **Copy and paste or the microphone do not work**: open Remote over https (step 4).
+- **Behind a proxy, sessions drop or show "connection lost"**: the proxy must pass WebSockets; see [reverse-proxy.md](reverse-proxy.md).
+- **The server log** shows what happened: the console, `docker logs remote`, or `journalctl` when run as a service. **Admin > Activity Log** shows sign-ins, connections and changes.
+
+Still stuck? Open an issue at [github.com/Woofson/remote/issues](https://github.com/Woofson/remote/issues).

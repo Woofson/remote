@@ -4,6 +4,27 @@ All notable changes to Remote are documented here. The project follows [Semantic
 
 ---
 
+## [0.25.0] - 2026-11-30
+
+### Upgrading from 0.24.1
+- Nothing to do. New database tables and columns are created automatically. Proxmox integration and built-in https are off until you set them up; existing connections behave as before.
+- Reload open browser tabs once (Ctrl+F5).
+- New to Remote, or want the overview? See the new [Getting started](docs/getting-started.md) guide.
+
+### Added
+- **Virtual machines on Proxmox** (#9, [guide](docs/virtual-machines.md)):
+  - **Admin > Virtual machines**: add Proxmox servers with an API token that only needs to see VMs and switch their power (stored encrypted). A step-by-step Test checks the connection, the token and its rights. A server with its own certificate is trusted by its fingerprint, which you confirm once; the token is never sent before the certificate matches.
+  - **Link a connection to its VM** (connection editor, General tab, admins). The connections list shows Running, Stopped or Paused, refreshed while the list is open.
+  - **Power buttons**: Start (or Resume), Shut down, Reboot and Force stop for admins, and for users or groups whose assignment has the new **Power** permission ticked (Access tab). Every action is in the activity log; refused attempts are logged too.
+  - **Start on connect**: connecting to a VM that is off starts it, a paused one is resumed; the session shows "Starting…" and connects as soon as the machine answers (wait time per connection, 180 seconds by default). Linked connections use this instead of Wake-on-LAN.
+  - **When nobody uses it**: per connection, leave the VM running, shut it down or pause it after a set time without Remote sessions (30 minutes by default). Ignored shutdowns are asked again, at most three times.
+  - **Pools of VMs**: when no machine in a pool answers, connecting starts a VM member before trying Wake-on-LAN.
+- **Built-in HTTPS** (#41, [guide](docs/https.md)): `[tls] mode = "self-signed"` makes a certificate for the server's names and addresses and renews it before it expires; `mode = "files"` uses your own certificate (read again daily). Plain http on the same port is sent on to https. Admin > Server shows the certificate's fingerprint and expiry, and warns when Remote is opened over plain http. Off by default.
+- **Direct links you can see** (#41): the link button shows the link selected, with Copy and as a real link (copy link address works without https). Copying that the browser blocks no longer pretends to have worked. The connection editor shows the direct link of a saved connection.
+- **Documentation**: a [Getting started](docs/getting-started.md) guide from install to first desktop, with https, securing, adding people, updating and troubleshooting, and an index of all guides in [docs/](docs/README.md).
+
+---
+
 ## [0.24.1] - 2026-11-30
 
 ### Upgrading from 0.24.0

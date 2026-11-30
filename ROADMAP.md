@@ -32,28 +32,28 @@ Day-to-day planning lives in [GitHub Issues](https://github.com/Woofson/remote/i
 - Keyboard layouts sent to Windows, "Auto" from the browser language; VNC dead keys ([#6](https://github.com/Woofson/remote/issues/6)).
 - Tabs: several sessions per pane, drag to reorder or move between panes, remembered per user, hidden remote desktops pause their screen updates ([#7](https://github.com/Woofson/remote/issues/7)).
 - Floating session windows: float out and dock back, move, resize, minimise, maximise, remembered per user ([#8](https://github.com/Woofson/remote/issues/8)).
+- Touch use on phones and tablets: touchpad mode, key bar above the on-screen keyboard ([#33](https://github.com/Woofson/remote/issues/33)).
+- Session recording with in-browser playback, search and video export ([#31](https://github.com/Woofson/remote/issues/31)).
+- LDAP / Active Directory sign-in ([#34](https://github.com/Woofson/remote/issues/34)).
+- RDP printing to a PDF in the browser and the microphone ([#36](https://github.com/Woofson/remote/issues/36), [#37](https://github.com/Woofson/remote/issues/37)).
+- Connection pools with load balancing ([#39](https://github.com/Woofson/remote/issues/39)).
+- Responsive remote desktops over slow internet links ([#40](https://github.com/Woofson/remote/issues/40)).
+- VDI on Proxmox: power state, start or resume on connect, shut down or pause when idle, users starting their own VM, pools of VMs ([#9](https://github.com/Woofson/remote/issues/9)).
+- Built-in HTTPS and visible direct links ([#41](https://github.com/Woofson/remote/issues/41)).
 
 ---
 
-## Next: Gateway essentials
+## Next: VDI
 
-In the planned order:
+1. **Launcher page**: desktops and apps as tiles, following existing permissions ([#10](https://github.com/Woofson/remote/issues/10)).
+2. **Individual apps**: Windows apps first (one app per session), Linux apps next, Windows RemoteApp windows later ([#11](https://github.com/Woofson/remote/issues/11)).
 
-1. **Live session sharing**: share a running session through a link, view-only or with control ([#32](https://github.com/Woofson/remote/issues/32)).
-2. **Touch use on phones and tablets**: touchpad mode, on-screen keyboard and a bar with Esc, Ctrl, Alt, Win and arrows ([#33](https://github.com/Woofson/remote/issues/33)).
-3. **Wake-on-LAN** before connecting ([#35](https://github.com/Woofson/remote/issues/35)).
-4. **Session recording** with in-browser playback ([#31](https://github.com/Woofson/remote/issues/31)).
-5. **LDAP / Active Directory sign-in** ([#34](https://github.com/Woofson/remote/issues/34)).
-6. **RDP extras**: printing to PDF in the browser ([#36](https://github.com/Woofson/remote/issues/36)), microphone ([#37](https://github.com/Woofson/remote/issues/37)), Remote Desktop Gateway ([#38](https://github.com/Woofson/remote/issues/38)).
-7. **Connection groups with load balancing** ([#39](https://github.com/Woofson/remote/issues/39)), together with the VDI work below.
+Builds on the Proxmox integration (#9), pools (#39), tabs (#7) and floating windows (#8).
 
-## Then: VDI
+## Waiting for confirmation on real machines
 
-1. **Proxmox VM integration**: assign one or more VMs per user, show power state, start on connect, optional shutdown when idle ([#9](https://github.com/Woofson/remote/issues/9)).
-2. **Launcher page**: desktops and apps as tiles, following existing permissions ([#10](https://github.com/Woofson/remote/issues/10)).
-3. **Individual apps**: Windows apps first (one app per session), Linux apps next, Windows RemoteApp windows later ([#11](https://github.com/Woofson/remote/issues/11)).
-
-Builds on tabs (#7) and floating windows (#8).
+- Live session sharing ([#32](https://github.com/Woofson/remote/issues/32)) and Wake-on-LAN ([#35](https://github.com/Woofson/remote/issues/35)) are built and released; their issues close once confirmed on real machines.
+- RDP through a Remote Desktop Gateway ([#38](https://github.com/Woofson/remote/issues/38)) is on hold.
 
 ## Later
 

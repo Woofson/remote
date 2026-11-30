@@ -46,7 +46,7 @@ It is a single Rust program with the web interface built in and an embedded SQLi
 - Session sharing: share a live session through a link, watch only or with control; viewers sign in with their own Remote login.
 - Session recording: admins switch it on per connection or per group. Terminal and desktop sessions (RDP, VNC; picture only) are recorded as the browser showed them, never keystrokes, stored encrypted and played back in the browser with seek and speed; terminal recordings are searchable as text, desktop recordings can be saved as a video (.webm). Recordings live in `data/recordings`, which Docker users can mount on a separate disk or NAS. Users see their own recordings and can share them with others when allowed. Kept for a set number of days and within a size limit (`[recording]` in config.toml).
 - Floating windows: pop any session out of the grid into a window you can move, resize, minimise and maximise, and dock it back into a pane. Windows are remembered on your account.
-- Direct links to saved connections (Copy link in the connection list) for bookmarks and desktop shortcuts.
+- Direct links to saved connections for bookmarks and desktop shortcuts: shown and selectable from the link button and in the connection editor, also over plain http.
 - Full window mode (`F10` or `Alt+W`), full screen per pane, and a lock screen that keeps your sessions running.
 - Terminal based on xterm.js with a bundled JetBrainsMono Nerd Font, so prompts like starship and tools like `eza --icons` display correctly. Full-screen programs such as tmux resize with the pane.
 - Keyboard layout for RDP sessions, per connection or per pane (NO, US, GB, SE, DK, FI, DE, FR, ES, IT, or Auto from your browser language). VNC, SSH and terminals follow your own keyboard automatically.
@@ -77,8 +77,11 @@ It is a single Rust program with the web interface built in and an embedded SQLi
 
 ## Quick start
 
+**New here? Follow [Getting started](docs/getting-started.md)**: install, first connection, https and the settings to check before others use Remote. All guides: [docs/](docs/README.md).
+
 ```bash
-cargo run --release
+cargo install remoted   # or: git clone this repository and run cargo run --release
+remoted
 ```
 
 Open `http://localhost:8088` and sign in as `admin`. On first start Remote creates a random password for it, prints it in the console and saves it to `data/initial_admin_credentials.txt` (readable only by you). You choose your own password right after signing in, and the file is then deleted.
@@ -115,8 +118,10 @@ Settings live in `config.toml` in the working directory. Start from `config.exam
 | `[oidc]` | `enabled`, `issuer_url`, `client_id`, `client_secret`, `redirect_uri`, `scopes`, `auto_provision_users`, `admin_group`, `operator_group` |
 | `[clipboard]` | `default_mode` (`bidirectional`, `server_to_client`, `client_to_server`, `disabled`), `max_text_size_bytes` |
 | `[logging]` | `level` |
+| `[recording]` | `dir`, `keep_days`, `max_total_gb` for session recordings |
+| `[tls]` | `mode` (`off`, `self-signed`, `files`), `cert_file`, `key_file`, `names`: built-in https, see [docs/https.md](docs/https.md) |
 
-Two-factor requirements, login lifetime and idle timeout are set under **Admin > Security**, the mail server under **Admin > Email**, and directory sign-in under **Admin > Directory**. They are stored in the database.
+Two-factor requirements, login lifetime and idle timeout are set under **Admin > Security**, the mail server under **Admin > Email**, directory sign-in under **Admin > Directory** and Proxmox servers under **Admin > Virtual machines**. They are stored in the database.
 
 ### Behind a reverse proxy
 
@@ -147,11 +152,18 @@ src/
   config/            Configuration loader
   db/                SQLite storage: users, groups, connections, settings, audit log
   auth/              Passwords, logins, encryption, two-factor, session rules, OIDC
-  server/            HTTP API and WebSocket session tunnels
+  server/            HTTP API, WebSocket session tunnels, pools and virtual machines
   transfer/          Files (browser file manager and RDP drive)
+  tls.rs             Built-in HTTPS (self-signed or own certificate)
   protocols/         rdp.rs, vnc.rs, ssh.rs, telnet.rs, local_pty.rs
 frontend/            Web interface (index.html, app.js, app.css), built into the program
 ```
+
+---
+
+## Documentation
+
+[Getting started](docs/getting-started.md) · [HTTPS](docs/https.md) · [Reverse proxy](docs/reverse-proxy.md) · [Virtual machines](docs/virtual-machines.md) · [All guides](docs/README.md)
 
 ---
 
