@@ -1058,6 +1058,22 @@
               <p class="pw-hint">Leave the MAC address empty if the machine is always on. The wake-up packet goes out from the Remote server, so it must be on the same network as the machine (or the broadcast address must reach it).</p>
             </div>
 
+            <!-- Virtual machine (#9): admins only -->
+            <div class="wol-group" id="group-vm" style="display: none;">
+              <div class="wol-title">Virtual machine</div>
+              <div class="vm-grid">
+                <div class="form-group">
+                  <label for="conn-vm-server" style="font-size: 11px; font-weight: 600;">Proxmox server</label>
+                  <select id="conn-vm-server" class="form-input" onchange="onVmServerChanged()"><option value="">None</option></select>
+                </div>
+                <div class="form-group">
+                  <label for="conn-vm-id" style="font-size: 11px; font-weight: 600;">Virtual machine</label>
+                  <select id="conn-vm-id" class="form-input" disabled></select>
+                </div>
+              </div>
+              <p class="pw-hint" id="conn-vm-hint">Link this connection to the virtual machine it reaches: the connections list then shows whether it is running, and admins can start and stop it there. Add Proxmox servers in Admin &gt; Virtual machines.</p>
+            </div>
+
             <!-- Test connection -->
             <div class="test-row" id="group-test">
               <button type="button" class="btn btn-secondary btn-sm" onclick="testConnectionTarget()">Test connection</button>
@@ -1293,6 +1309,7 @@
             <button type="button" class="panel-nav-btn" data-panel-page="recordings" data-keywords="recordings recording session playback replay watch download share delete storage audit">Recordings</button>
             <button type="button" class="panel-nav-btn" data-panel-page="security" data-keywords="security two-factor 2fa totp authenticator session timeout idle lock lifetime expiry policy">Security</button>
             <button type="button" class="panel-nav-btn" data-panel-page="directory" data-keywords="directory ldap active directory ad domain sign-in login groups bind service account">Directory</button>
+            <button type="button" class="panel-nav-btn" data-panel-page="vms" data-keywords="virtual machines vm vdi proxmox power start stop shut down reboot hypervisor api token certificate">Virtual machines</button>
             <button type="button" class="panel-nav-btn" data-panel-page="email" data-keywords="email mail smtp password reset forgot notifications sender public address">Email</button>
             <button type="button" class="panel-nav-btn" data-panel-page="branding" data-keywords="branding login lock screen logo title welcome wallpaper background accent colour color reset default">Branding</button>
             <button type="button" class="panel-nav-btn" data-panel-page="server" data-keywords="server settings secret key backup oidc sso password policy upload config status version">Server</button>
@@ -1388,6 +1405,10 @@
             <section class="panel-page" data-page="directory">
               <div class="panel-page-header"><h3>Directory</h3></div>
               <div id="admin-directory-body"></div>
+            </section>
+            <section class="panel-page" data-page="vms">
+              <div class="panel-page-header"><h3>Virtual machines</h3><button class="btn btn-accent btn-sm" onclick="openVmServerForm(null)">+ Add Proxmox server</button></div>
+              <div id="admin-vms-body"></div>
             </section>
             <section class="panel-page" data-page="email">
               <div class="panel-page-header"><h3>Email</h3></div>

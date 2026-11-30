@@ -1473,6 +1473,7 @@ async function loadConnections() {
     if (res.ok) {
       state.connections = await res.json();
       renderConnectionsTable();
+      refreshVmStates();
     }
   } catch (err) {
     console.error('Failed to load connections:', err);
@@ -1599,6 +1600,7 @@ function setupDirectory() {
       if (btn.dataset.dirAction === 'connect') connectToTarget(id);
       if (btn.dataset.dirAction === 'link') copyTextToClipboard(connectionLink(id));
       if (btn.dataset.dirAction === 'wake') wakeConnection(id);
+      if (btn.dataset.dirAction === 'power') openVmPowerMenu(btn, id);
       if (btn.dataset.dirAction === 'edit') openEditConnectionModal(id);
       if (btn.dataset.dirAction === 'delete') deleteConnection(id);
     });
@@ -1670,12 +1672,13 @@ function renderConnectionsTable() {
           ${connIconHtml(c.icon, c.protocol)}
           <div class="dir-main">
             <div class="dir-name">${escapeHtml(c.name)} ${connTags(c).map((t) => `<span class="dir-tag" data-dir-tag="${escapeHtml(t)}">${escapeHtml(t)}</span>`).join('')}</div>
-            <div class="dir-sub"><span class="pane-protocol-badge">${PROTOCOL_LABELS[c.protocol] || c.protocol}</span><code>${target}</code>${connectionAccessLine(c).replace('conn-access-line', 'dir-access')}</div>
+            <div class="dir-sub"><span class="pane-protocol-badge">${PROTOCOL_LABELS[c.protocol] || c.protocol}</span><code>${target}</code>${vmStateBadge(c)}${connectionAccessLine(c).replace('conn-access-line', 'dir-access')}</div>
           </div>
           <div class="dir-policies">${policies}</div>
           <div class="dir-actions">
             <button class="btn btn-accent btn-sm" data-dir-action="connect" data-id="${escapeHtml(c.id)}" title="Connect in pane ${pane}" ${perms.can_connect === false ? 'disabled' : ''}>Connect</button>
             ${connHasWake(c) && perms.can_connect !== false ? `<button class="dir-icon-btn" data-dir-action="wake" data-id="${escapeHtml(c.id)}" title="Wake: send a Wake-on-LAN packet to start this machine"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></button>` : ''}
+            ${connVmLink(c) && state.currentUser?.role === 'admin' ? `<button class="dir-icon-btn" data-dir-action="power" data-id="${escapeHtml(c.id)}" title="Virtual machine: start, shut down, reboot or force stop"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><path d="M12 7v3"/><path d="M14.5 8.2a3 3 0 1 1-5 0"/></svg></button>` : ''}
             <button class="dir-icon-btn" data-dir-action="link" data-id="${escapeHtml(c.id)}" title="Copy link (for bookmarks and shortcuts)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></button>
             ${canEdit ? `<button class="dir-icon-btn" data-dir-action="edit" data-id="${escapeHtml(c.id)}" title="Edit"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>` : ''}
             ${canEdit ? `<button class="dir-icon-btn danger" data-dir-action="delete" data-id="${escapeHtml(c.id)}" title="Delete"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg></button>` : ''}
@@ -1718,6 +1721,7 @@ function openAddConnectionModal() {
   document.getElementById('conn-edit-delete').style.display = 'none';
   document.getElementById('connection-edit-title').textContent = 'New Connection Target';
   fillWakeFields({});
+  prepareVmFields(null);
   document.getElementById('conn-id').value = '';
   document.getElementById('conn-name').value = '';
   document.getElementById('conn-protocol').value = 'ssh';
@@ -1847,6 +1851,7 @@ function openEditConnectionModal(id) {
   const audio = document.getElementById('conn-rdp-audio');
   if (audio) audio.checked = !!settings.enable_audio;
   fillWakeFields(settings);
+  prepareVmFields(settings.vm || null);
 
   onProtocolChanged({ keepPort: true });
   document.getElementById('connection-edit-modal').style.display = 'flex';
@@ -1963,7 +1968,7 @@ function onProtocolChanged(opts = {}) {
   if (isPool) {
     const iconVal = document.getElementById('conn-icon');
     if (iconVal && !iconVal.value) setConnIcon('');
-    ['group-host', 'group-port', 'group-auth-user', 'group-ssh-key', 'group-local-shell', 'group-ssh-cert', 'group-test', 'group-wol'].forEach((g) => {
+    ['group-host', 'group-port', 'group-auth-user', 'group-ssh-key', 'group-local-shell', 'group-ssh-cert', 'group-test', 'group-wol', 'group-vm'].forEach((g) => {
       const el = document.getElementById(g);
       if (el) el.style.display = 'none';
     });
@@ -1997,6 +2002,8 @@ function onProtocolChanged(opts = {}) {
   if (testRow) testRow.style.display = isLocal ? 'none' : '';
   const wolGroup = document.getElementById('group-wol');
   if (wolGroup) wolGroup.style.display = isLocal ? 'none' : '';
+  const vmGroup = document.getElementById('group-vm');
+  if (vmGroup) vmGroup.style.display = !isLocal && state.currentUser?.role === 'admin' ? '' : 'none';
   const iconVal = document.getElementById('conn-icon');
   if (iconVal && !iconVal.value) setConnIcon('');
 
@@ -2124,6 +2131,8 @@ async function handleSaveConnection(e) {
     wol_on_connect: document.getElementById('conn-wol-on-connect').checked,
     wol_wait: parseInt(document.getElementById('conn-wol-wait').value, 10) || null,
   };
+  // Virtual machine (#9): only admins set the link; the server keeps it for everyone else.
+  if (state.currentUser?.role === 'admin') connSettings.vm = vmFieldValue();
 
   const isPoolForm = document.getElementById('conn-protocol').value === 'pool';
   if (isPoolForm) {
@@ -5987,6 +5996,7 @@ const panelLoaders = {
     security: () => loadAdminSecurity(),
     email: () => loadAdminEmail(),
     directory: () => loadAdminDirectory(),
+    vms: () => loadAdminVms(),
     branding: () => loadAdminBranding(),
     server: () => loadServerPage(),
   },
@@ -8475,6 +8485,318 @@ async function submitEmailReset() {
   msg.classList.add('login-ok-msg');
   msg.style.display = 'block';
   setTimeout(() => document.getElementById('login-password').focus(), 30);
+}
+
+// ---- Virtual machines (#9) ----
+const VM_STATE_LABELS = { running: 'Running', stopped: 'Stopped', paused: 'Paused', unknown: 'Unknown' };
+
+function connVmLink(c) {
+  try {
+    const vm = c.settings_json ? JSON.parse(c.settings_json).vm : null;
+    return vm && vm.server && vm.vmid ? vm : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function vmStateBadge(c) {
+  if (!connVmLink(c)) return '';
+  const st = (state.vmStates || {})[c.id];
+  if (!st) return '<span class="vm-state" title="Virtual machine: checking…">VM</span>';
+  const label = VM_STATE_LABELS[st.state] || st.state;
+  const title = st.error ? `Virtual machine: ${st.error}` : `Virtual machine ${st.vm || ''} (${st.vmid}): ${label.toLowerCase()}`;
+  return `<span class="vm-state ${escapeHtml(st.state)}" title="${escapeHtml(title)}">${escapeHtml(label)}</span>`;
+}
+
+let vmStatesBusy = false;
+async function refreshVmStates() {
+  if (vmStatesBusy || !(state.connections || []).some(connVmLink)) return;
+  vmStatesBusy = true;
+  try {
+    const res = await apiFetch('api/vm-states');
+    if (res.ok) {
+      state.vmStates = await res.json();
+      renderConnectionsTable();
+    }
+  } catch (e) {
+    // Keep the last known state.
+  } finally {
+    vmStatesBusy = false;
+  }
+}
+
+// Refresh while the connections list is open.
+setInterval(() => {
+  const modal = document.getElementById('connections-modal');
+  if (document.visibilityState === 'visible' && modal && modal.style.display !== 'none') refreshVmStates();
+}, 15000);
+
+function closeVmPowerMenu() {
+  document.getElementById('vm-power-menu')?.remove();
+}
+
+function openVmPowerMenu(btn, id) {
+  const open = document.getElementById('vm-power-menu');
+  closeVmPowerMenu();
+  if (open && open.dataset.id === id) return;
+  const c = state.connections.find((x) => x.id === id);
+  const st = ((state.vmStates || {})[id] || {}).state;
+  const item = (action, label, icon, enabled, danger) =>
+    `<div class="dropdown-item${danger ? ' danger' : ''}${enabled ? '' : ' disabled'}" data-vm-action="${action}">${icon}<span>${label}</span></div>`;
+  const svg = (d) => `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const menu = document.createElement('div');
+  menu.id = 'vm-power-menu';
+  menu.className = 'vm-power-menu';
+  menu.dataset.id = id;
+  menu.innerHTML = `
+    <div class="vm-power-title">${escapeHtml(c ? c.name : 'Virtual machine')}: ${escapeHtml((VM_STATE_LABELS[st] || 'state unknown').toLowerCase())}</div>
+    ${item('start', st === 'paused' ? 'Resume' : 'Start', svg('<polygon points="6 4 20 12 6 20 6 4"/>'), st !== 'running')}
+    ${item('shutdown', 'Shut down', svg('<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>'), st !== 'stopped')}
+    ${item('reboot', 'Reboot', svg('<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>'), st !== 'stopped')}
+    ${item('stop', 'Force stop', svg('<rect x="5" y="5" width="14" height="14" rx="1"/>'), st !== 'stopped', true)}`;
+  document.body.appendChild(menu);
+  const r = btn.getBoundingClientRect();
+  const w = menu.offsetWidth;
+  if (!r.width) {
+    // The button is not on screen (hidden card buttons on phones): centre the menu.
+    menu.style.top = `${Math.max(8, (window.innerHeight - menu.offsetHeight) / 2)}px`;
+    menu.style.left = `${Math.max(8, (window.innerWidth - w) / 2)}px`;
+  } else {
+    menu.style.top = `${Math.min(r.bottom + 4, window.innerHeight - menu.offsetHeight - 8)}px`;
+    menu.style.left = `${Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8))}px`;
+  }
+  menu.addEventListener('click', (e) => {
+    const it = e.target.closest('[data-vm-action]');
+    if (!it || it.classList.contains('disabled')) return;
+    closeVmPowerMenu();
+    vmPower(id, it.dataset.vmAction);
+  });
+  setTimeout(() => document.addEventListener('click', function away(e) {
+    if (!e.target.closest('#vm-power-menu')) {
+      closeVmPowerMenu();
+      document.removeEventListener('click', away, true);
+    }
+  }, true), 0);
+}
+
+async function vmPower(id, action) {
+  const c = state.connections.find((x) => x.id === id);
+  const name = c ? c.name : 'this machine';
+  const ask = {
+    shutdown: [`Shut down ${name}? Anyone working on it is signed out and unsaved work may be lost.`, 'Shut down'],
+    reboot: [`Reboot ${name}? Anyone working on it is disconnected and unsaved work may be lost.`, 'Reboot'],
+    stop: [`Force stop ${name}? This is like pulling the power plug: unsaved work is lost. Use it only when Shut down does not work.`, 'Force stop'],
+  }[action];
+  if (ask && !(await uiConfirm(ask[0], { title: 'Virtual machine', okText: ask[1], danger: true }))) return;
+  const res = await apiFetch(`api/connections/${encodeURIComponent(id)}/power`, { method: 'POST', body: JSON.stringify({ action }) });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showToast(d.error || 'The virtual machine did not respond', 'danger');
+    return;
+  }
+  showToast(d.message || 'Done', 'success');
+  // Follow the change for a while.
+  [2000, 6000, 15000, 30000, 60000].forEach((ms) => setTimeout(refreshVmStates, ms));
+}
+
+// Connection editor: link to a VM (admins).
+async function prepareVmFields(vm) {
+  const serverSel = document.getElementById('conn-vm-server');
+  const vmSel = document.getElementById('conn-vm-id');
+  state.vmEditOriginal = vm;
+  serverSel.innerHTML = '<option value="">None</option>';
+  vmSel.innerHTML = '';
+  vmSel.disabled = true;
+  if (state.currentUser?.role !== 'admin') return;
+  const res = await apiFetch('api/admin/vm-servers').catch(() => null);
+  const servers = res && res.ok ? await res.json() : [];
+  serverSel.innerHTML = '<option value="">None</option>' + servers.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join('');
+  if (vm && !servers.some((s) => s.id === vm.server)) {
+    serverSel.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(vm.server)}">Removed server</option>`);
+  }
+  serverSel.value = vm ? vm.server : '';
+  if (vm) await onVmServerChanged(vm.vmid);
+}
+
+async function onVmServerChanged(keepVmid) {
+  const serverId = document.getElementById('conn-vm-server').value;
+  const vmSel = document.getElementById('conn-vm-id');
+  vmSel.innerHTML = '';
+  vmSel.disabled = true;
+  if (!serverId) return;
+  vmSel.innerHTML = '<option value="">Loading…</option>';
+  const res = await apiFetch(`api/admin/vm-servers/${encodeURIComponent(serverId)}/vms`).catch(() => null);
+  const list = res && res.ok ? await res.json() : null;
+  if (document.getElementById('conn-vm-server').value !== serverId) return;
+  if (!list) {
+    const why = res ? await readError(res, 'not reachable') : 'not reachable';
+    // Keep the saved choice when the server cannot be asked right now.
+    vmSel.innerHTML = keepVmid ? `<option value="${keepVmid}">VM ${keepVmid} (server ${escapeHtml(why)})</option>` : `<option value="">Server ${escapeHtml(why)}</option>`;
+    vmSel.disabled = !keepVmid;
+    return;
+  }
+  vmSel.innerHTML = '<option value="">Choose a virtual machine</option>' + list
+    .map((v) => `<option value="${v.vmid}">${v.vmid} ${escapeHtml(v.name || '')}${v.kind === 'lxc' ? ' (container)' : ''} – ${escapeHtml((VM_STATE_LABELS[v.state] || v.state).toLowerCase())}</option>`)
+    .join('');
+  if (keepVmid && !list.some((v) => v.vmid === Number(keepVmid))) {
+    vmSel.insertAdjacentHTML('beforeend', `<option value="${keepVmid}">VM ${keepVmid} (not found)</option>`);
+  }
+  vmSel.value = keepVmid ? String(keepVmid) : '';
+  vmSel.disabled = false;
+}
+
+function vmFieldValue() {
+  const proto = document.getElementById('conn-protocol').value;
+  if (proto === 'pool' || proto === 'local_pty') return null;
+  const server = document.getElementById('conn-vm-server').value;
+  const vmid = parseInt(document.getElementById('conn-vm-id').value, 10);
+  return server && vmid ? { server, vmid } : null;
+}
+
+// ---- Admin > Virtual machines (#9) ----
+async function loadAdminVms() {
+  const body = document.getElementById('admin-vms-body');
+  if (!body) return;
+  const res = await apiFetch('api/admin/vm-servers');
+  if (!res.ok) return;
+  state.adminVmServers = await res.json();
+  const rows = state.adminVmServers.map((s) => `
+    <tr>
+      <td>${escapeHtml(s.name)}</td>
+      <td><code>${escapeHtml(s.url)}</code></td>
+      <td><code>${escapeHtml(s.token_id)}</code></td>
+      <td>${s.fingerprint ? '<span title="Trusted by its fingerprint">Trusted by you</span>' : 'Checked normally'}</td>
+      <td class="table-actions">
+        <button class="btn btn-secondary btn-sm" onclick="openVmServerForm('${escapeHtml(s.id)}')">Edit</button>
+        <button class="btn btn-danger btn-sm" onclick="deleteVmServer('${escapeHtml(s.id)}')">Remove</button>
+      </td>
+    </tr>`).join('');
+  body.innerHTML = `
+    <p class="pw-hint" style="margin:0 0 8px;">Remote can show whether a virtual machine is running and start or stop it. Add the Proxmox server here, then link a connection to its virtual machine in the connection editor (General tab).</p>
+    ${state.adminVmServers.length ? `<table class="data-table"><thead><tr><th>Name</th><th>Address</th><th>API token</th><th>Certificate</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="dir-empty">No Proxmox servers yet.</div>'}
+    <div id="vm-server-form"></div>
+    <div class="settings-section-title">Setting up the API token in Proxmox</div>
+    <ol class="vm-howto">
+      <li>Datacenter &gt; Permissions &gt; Roles: create a role, for example <code>RemoteVM</code>, with the privileges <code>VM.Audit</code> (see virtual machines) and <code>VM.PowerMgmt</code> (start and stop them). Nothing more is needed.</li>
+      <li>Datacenter &gt; Permissions &gt; Users: add a user for Remote, for example <code>remote</code> in the realm <code>pve</code>. It needs no password.</li>
+      <li>Datacenter &gt; Permissions &gt; API Tokens: add a token for that user, for example <code>remote</code>, with privilege separation on. Copy the secret: Proxmox shows it only once.</li>
+      <li>Datacenter &gt; Permissions: add the role on the path <code>/vms</code> twice, once for the user and once for the token (with privilege separation, the token gets only what both have). To limit Remote to some VMs, use a pool or <code>/vms/100</code> instead of <code>/vms</code>.</li>
+    </ol>`;
+}
+
+function openVmServerForm(id) {
+  if (!document.getElementById('admin-vms-body').innerHTML) return;
+  const s = id ? (state.adminVmServers || []).find((x) => x.id === id) : null;
+  const v = (x) => escapeHtml(x == null ? '' : String(x));
+  const box = document.getElementById('vm-server-form');
+  box.dataset.id = s ? s.id : '';
+  box.dataset.fingerprint = s && s.fingerprint ? s.fingerprint : '';
+  box.innerHTML = `
+    <div class="settings-section-title">${s ? `Edit ${v(s.name)}` : 'Add a Proxmox server'}</div>
+    <div class="sec-row">
+      <div class="sec-label">Name<div class="pw-hint">How the server is called in Remote.</div></div>
+      <input type="text" id="vms-name" class="form-input mail-wide" value="${v(s && s.name)}" placeholder="Proxmox" spellcheck="false"/>
+    </div>
+    <div class="sec-row">
+      <div class="sec-label">Address<div class="pw-hint">For example pve.example.local or 10.0.0.5. Port 8006 unless you give another one.</div></div>
+      <input type="text" id="vms-url" class="form-input mail-wide" value="${v(s && s.url)}" placeholder="pve.example.local" spellcheck="false"/>
+    </div>
+    <div class="sec-row">
+      <div class="sec-label">API token<div class="pw-hint">The token ID (user@realm!name) and its secret. The secret is stored encrypted.</div></div>
+      <div class="sec-field"><input type="text" id="vms-token-id" class="form-input mail-wide" value="${v(s && s.token_id)}" placeholder="remote@pve!remote" autocomplete="off" spellcheck="false"/><input type="password" id="vms-token-secret" class="form-input mail-wide" placeholder="${s && s.has_secret ? 'Saved (leave empty to keep)' : 'Secret'}" autocomplete="new-password"/></div>
+    </div>
+    <div class="sec-row">
+      <div class="sec-label">Certificate</div>
+      <div class="sec-field" id="vms-cert"></div>
+    </div>
+    <div class="sec-actions">
+      <span class="pw-error" id="vms-error"></span>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('vm-server-form').innerHTML=''">Cancel</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="vms-test-btn" onclick="testVmServer()">Test</button>
+      <button type="button" class="btn btn-accent btn-sm" onclick="saveVmServer()">Save</button>
+    </div>
+    <div id="vms-test-result" class="dir-test-result" style="display:none;"></div>`;
+  renderVmCert();
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  document.getElementById('vms-name').focus();
+}
+
+function renderVmCert() {
+  const box = document.getElementById('vm-server-form');
+  const fp = box.dataset.fingerprint;
+  document.getElementById('vms-cert').innerHTML = fp
+    ? `<span class="text-sm">Trusted by its fingerprint <code class="vm-fp">${escapeHtml(fp)}</code></span> <button type="button" class="btn btn-secondary btn-sm" onclick="trustVmCert('')">Stop trusting</button>`
+    : '<span class="text-sm text-muted">Checked the normal way. For a server with its own certificate, press Test and trust it.</span>';
+}
+
+function trustVmCert(fp) {
+  document.getElementById('vm-server-form').dataset.fingerprint = fp;
+  renderVmCert();
+  if (fp) testVmServer();
+}
+
+function vmServerFormBody() {
+  return {
+    name: document.getElementById('vms-name').value.trim(),
+    url: document.getElementById('vms-url').value.trim(),
+    token_id: document.getElementById('vms-token-id').value.trim(),
+    token_secret: document.getElementById('vms-token-secret').value || null,
+    fingerprint: document.getElementById('vm-server-form').dataset.fingerprint || null,
+  };
+}
+
+async function testVmServer() {
+  const btn = document.getElementById('vms-test-btn');
+  const out = document.getElementById('vms-test-result');
+  const id = document.getElementById('vm-server-form').dataset.id || null;
+  btn.disabled = true;
+  btn.textContent = 'Testing…';
+  out.style.display = '';
+  out.innerHTML = '<span class="text-muted">Contacting Proxmox…</span>';
+  try {
+    const res = await apiFetch('api/admin/vm-servers/test', { method: 'POST', body: JSON.stringify({ id, server: vmServerFormBody() }) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      out.innerHTML = `<div class="dir-step bad">${escapeHtml(d.error || 'The test could not run')}</div>`;
+      return;
+    }
+    out.innerHTML = (d.steps || []).map((s) => `<div class="dir-step ${s.ok ? 'good' : 'bad'}">${s.ok ? '✓' : '✗'} ${escapeHtml(s.text)}</div>`).join('')
+      + (d.fingerprint ? `<div class="vm-trust"><span class="text-sm">Certificate fingerprint (SHA-256):</span> <code class="vm-fp">${escapeHtml(d.fingerprint)}</code> <button type="button" class="btn btn-secondary btn-sm" onclick="trustVmCert('${escapeHtml(d.fingerprint)}')">Trust this certificate</button></div>` : '');
+  } catch (e) {
+    out.innerHTML = '<div class="dir-step bad">Server connection error</div>';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Test';
+  }
+}
+
+async function saveVmServer() {
+  const errEl = document.getElementById('vms-error');
+  const id = document.getElementById('vm-server-form').dataset.id;
+  errEl.textContent = '';
+  const res = await apiFetch(id ? `api/admin/vm-servers/${encodeURIComponent(id)}` : 'api/admin/vm-servers', {
+    method: id ? 'PUT' : 'POST',
+    body: JSON.stringify(vmServerFormBody()),
+  });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    errEl.textContent = d.error || 'Could not save';
+    return;
+  }
+  showToast('Proxmox server saved', 'success');
+  loadAdminVms();
+}
+
+async function deleteVmServer(id) {
+  const s = (state.adminVmServers || []).find((x) => x.id === id);
+  if (!(await uiConfirm(`Remove ${s ? s.name : 'this server'}? Connections linked to its virtual machines keep working, but no longer show the power state or power buttons.`, { title: 'Remove Proxmox server', okText: 'Remove', danger: true }))) return;
+  const res = await apiFetch(`api/admin/vm-servers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (res.ok) {
+    showToast('Proxmox server removed', 'success');
+    loadAdminVms();
+  } else {
+    showToast(await readError(res, 'Could not remove'), 'danger');
+  }
 }
 
 // ---- Admin > Email ----

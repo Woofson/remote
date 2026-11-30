@@ -41,6 +41,7 @@ mod proxy;
 mod recordings;
 mod security;
 mod share;
+mod vms;
 
 pub use proxy::strip_base_path;
 use proxy::ClientIp;
@@ -197,6 +198,12 @@ pub fn create_router(state: AppState) -> Router {
         .route("/ws/tunnel/:connection_id", get(ws_tunnel_handler))
         .route("/ws/share/:token", get(share::ws_share_handler))
         .route("/api/connections/:id/wake", post(api_wake_connection))
+        .route("/api/connections/:id/power", post(vms::api_vm_power))
+        .route("/api/vm-states", get(vms::api_vm_states))
+        .route("/api/admin/vm-servers", get(vms::api_list_vm_servers).post(vms::api_create_vm_server))
+        .route("/api/admin/vm-servers/test", post(vms::api_test_vm_server))
+        .route("/api/admin/vm-servers/:id", put(vms::api_update_vm_server).delete(vms::api_delete_vm_server))
+        .route("/api/admin/vm-servers/:id/vms", get(vms::api_vm_server_vms))
         .route("/api/shares/:token", get(share::api_share_info))
         .route("/api/recordings", get(recordings::api_list_recordings))
         .route("/api/recordings/share-targets", get(recordings::api_recording_share_targets))
@@ -1425,6 +1432,17 @@ pub async fn api_create_connection(
             .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))))?;
     }
 
+    // Virtual machines (#9): only admins link a connection to a VM.
+    let mut payload = payload;
+    if let Some(settings) = payload.settings_json.take() {
+        if claims.role == "admin" {
+            vms::validate_vm_link(&state, &settings).map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))))?;
+            payload.settings_json = Some(settings);
+        } else {
+            payload.settings_json = Some(vms::keep_vm_link(&settings, None));
+        }
+    }
+
     let id = payload.id.unwrap_or_else(|| Uuid::new_v4().to_string());
     let now = chrono::Utc::now().to_rfc3339();
 
@@ -1573,7 +1591,15 @@ pub async fn api_update_connection(
     record.host = payload.host;
     record.port = payload.port;
     record.username = payload.username;
-    record.settings_json = payload.settings_json.unwrap_or(record.settings_json);
+    if let Some(settings) = payload.settings_json {
+        // Virtual machines (#9): only admins link a connection to a VM.
+        record.settings_json = if is_admin {
+            vms::validate_vm_link(&state, &settings).map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))))?;
+            settings
+        } else {
+            vms::keep_vm_link(&settings, Some(&record.settings_json))
+        };
+    }
     record.icon = clean_icon(payload.icon.clone())?;
     record.tags = payload.tags;
     if is_admin {

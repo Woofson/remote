@@ -11,6 +11,8 @@ mod login_states;
 mod pools;
 mod recordings;
 mod trusted_devices;
+mod vm_servers;
+pub use vm_servers::VmServer;
 pub use recordings::{RecordingRecord, RecordingShare};
 pub use trusted_devices::TrustedDevice;
 
@@ -361,6 +363,7 @@ impl Database {
         conn.execute_batch(login_states::SCHEMA)?;
         conn.execute_batch(trusted_devices::SCHEMA)?;
         conn.execute_batch(pools::SCHEMA)?;
+        conn.execute_batch(vm_servers::SCHEMA)?;
 
         conn.execute(
             "CREATE TABLE IF NOT EXISTS user_preferences (
