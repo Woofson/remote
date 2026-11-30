@@ -57,7 +57,7 @@ Press **+** in the connections list.
 | Old network gear | Telnet | 23 | Not encrypted; use only on a trusted network. |
 | The Remote server itself | Local shell | | Already there as "Local Host Terminal" for admins. In Docker it opens a shell inside the container. |
 
-Fill in the host and login, press **Test connection** to check that the machine answers, and save. Then press **Connect**. Saved passwords are stored encrypted.
+Fill in the host and login, press **Test connection** to check that the machine answers, and save. Then press **Connect**. Saved passwords are stored encrypted. For a similar machine, the **Duplicate** button in the connections list makes a copy with the same settings and saved login and opens it for editing (the copy starts without assignments).
 
 After sign-in, the **Home page** shows every connection you may use as a tile: click one to open it. The house button in the header brings Home back. Everyone can pin favourites with the star and press **Customise** to arrange their own Home page: order, hidden tiles, and their own title and icon per tile (only they see it; **Reset to default** undoes it). Admins use **Arrange for everyone** for the starting layout, and the **Own Home** column in Admin > Users decides who may customise.
 

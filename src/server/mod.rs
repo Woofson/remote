@@ -200,6 +200,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/icons/upload/:file", get(api_icon_uploaded))
         .route("/api/me/preferences", get(api_get_preferences).put(api_set_preferences))
         .route("/api/connections/:id/scope", post(api_set_connection_scope))
+        .route("/api/connections/:id/duplicate", post(api_duplicate_connection))
         // WebSocket Remote Gateway Tunnel
         .route("/ws/tunnel/:connection_id", get(ws_tunnel_handler))
         .route("/ws/share/:token", get(share::ws_share_handler))
@@ -1555,6 +1556,69 @@ pub async fn api_create_connection(
     apply_connection_recording(&state, &claims, &record.id, &record.name, payload.record_sessions)?;
 
     Ok(Json(json!({ "id": id, "message": "Connection created successfully" })))
+}
+
+/// Copy a connection (with its saved password or key, which stays on the server) for someone
+/// who may edit it. The copy belongs to the caller and starts without assignments; a VM link
+/// is kept only for admins, and operators' copies are private, as for new connections.
+pub async fn api_duplicate_connection(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = extract_claims(&state, &headers)?;
+    if claims.role != "admin" && claims.role != "operator" {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Operator or Admin role required to create connections" })),
+        ));
+    }
+    let source = state
+        .db
+        .get_connection_raw(&id)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))))?
+        .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({ "error": "Connection not found" }))))?;
+    let is_admin = claims.role == "admin";
+    let is_owner = source.created_by.as_deref() == Some(&claims.sub);
+    let can_edit = is_admin
+        || is_owner
+        || authorize_connection(&state, &claims, &id, "Duplicate").map(|a| a.perms.can_edit).unwrap_or(false);
+    if !can_edit {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Access denied: you may not copy this connection" })),
+        ));
+    }
+    if source.protocol == "pool" && !is_admin {
+        return Err((StatusCode::FORBIDDEN, Json(json!({ "error": "Only admins can make pools" }))));
+    }
+
+    let now = chrono::Utc::now().to_rfc3339();
+    let name: String = format!("{} (copy)", source.name).chars().take(200).collect();
+    let record = ConnectionRecord {
+        id: Uuid::new_v4().to_string(),
+        name: name.clone(),
+        settings_json: if is_admin { source.settings_json.clone() } else { vms::keep_vm_link(&source.settings_json, None) },
+        is_global: is_admin && source.is_global,
+        created_by: Some(claims.sub.clone()),
+        created_at: now.clone(),
+        updated_at: now,
+        ..source.clone()
+    };
+    state
+        .db
+        .save_connection(&record)
+        .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))))?;
+    state.db.log_audit(
+        Some(&claims.sub),
+        &claims.username,
+        "CONNECTION_DUPLICATED",
+        Some(&record.id),
+        Some(&name),
+        Some(&format!("Copied from {}", source.name)),
+        None,
+    );
+    Ok(Json(json!({ "id": record.id, "name": name })))
 }
 
 pub async fn api_update_connection(

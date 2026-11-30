@@ -1603,6 +1603,7 @@ function setupDirectory() {
       if (btn.dataset.dirAction === 'wake') wakeConnection(id);
       if (btn.dataset.dirAction === 'power') openVmPowerMenu(btn, id);
       if (btn.dataset.dirAction === 'edit') openEditConnectionModal(id);
+      if (btn.dataset.dirAction === 'duplicate') duplicateConnection(id);
       if (btn.dataset.dirAction === 'delete') deleteConnection(id);
     });
     // Phones: a tap anywhere outside the cards hides the shown card's buttons.
@@ -1668,6 +1669,8 @@ function renderConnectionsTable() {
         c.allow_transfer === 'disabled' || perms.can_transfer === false ? '<span class="dir-policy off" title="File transfer blocked">No files</span>' : '',
       ].join('');
       const canEdit = perms.can_edit;
+      const role = state.currentUser?.role;
+      const canDuplicate = canEdit && (role === 'admin' || (role === 'operator' && c.protocol !== 'pool'));
       return `
         <div class="dir-row" data-id="${escapeHtml(c.id)}">
           ${connIconHtml(c.icon, c.protocol)}
@@ -1682,6 +1685,7 @@ function renderConnectionsTable() {
             ${connVmLink(c) && (state.currentUser?.role === 'admin' || perms.can_power) ? `<button class="dir-icon-btn" data-dir-action="power" data-id="${escapeHtml(c.id)}" title="Virtual machine: start, shut down, reboot or force stop"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><path d="M12 7v3"/><path d="M14.5 8.2a3 3 0 1 1-5 0"/></svg></button>` : ''}
             <button class="dir-icon-btn" data-dir-action="link" data-id="${escapeHtml(c.id)}" title="Copy link (for bookmarks and shortcuts)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></button>
             ${canEdit ? `<button class="dir-icon-btn" data-dir-action="edit" data-id="${escapeHtml(c.id)}" title="Edit"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>` : ''}
+            ${canDuplicate ? `<button class="dir-icon-btn" data-dir-action="duplicate" data-id="${escapeHtml(c.id)}" title="Duplicate: a copy with the same settings and saved login, opened for editing"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg></button>` : ''}
             ${canEdit ? `<button class="dir-icon-btn danger" data-dir-action="delete" data-id="${escapeHtml(c.id)}" title="Delete"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg></button>` : ''}
           </div>
         </div>`;
@@ -2212,6 +2216,26 @@ async function handleSaveConnection(e) {
 async function deleteConnectionFromEditor() {
   const id = document.getElementById('conn-id').value;
   if (id && (await deleteConnection(id))) closeConnectionEditModal();
+}
+
+/** Copy a connection (the saved password stays on the server), then edit the copy. */
+async function duplicateConnection(id) {
+  try {
+    const res = await fetch(`api/connections/${id}/duplicate`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${state.jwtToken}` },
+    });
+    if (!res.ok) {
+      showToast(await readError(res, 'Could not copy the connection'), 'danger');
+      return;
+    }
+    const copy = await res.json();
+    showToast(`Copied as "${copy.name}"`);
+    await loadConnections();
+    openEditConnectionModal(copy.id);
+  } catch (err) {
+    showToast(`Could not copy the connection: ${err}`, 'danger');
+  }
 }
 
 async function deleteConnection(id) {
