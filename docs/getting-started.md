@@ -106,6 +106,19 @@ Browsers only allow copying to the clipboard, the microphone in remote desktops 
 | Files: your own folder and a shared folder, also inside RDP sessions | Files button in the header |
 | Branding of the login and lock screens | Admin > Branding |
 | Direct links for bookmarks and desktop shortcuts | The link button on a connection, or the connection editor |
+| Move connections to another Remote (all, some or one) | Admin > Connections, Export and Import; see below |
+
+## Moving connections to another Remote
+
+To move connections between installations, for example from a test installation to production, use **Admin > Connections**:
+
+1. Tick the connections to move and press **Export selected**, or press **Export all**, or the **Export** button on one connection.
+2. To bring the saved passwords and keys along, tick **Include passwords and keys** and choose a passphrase (at least 10 characters). They are locked in the file with it; without the passphrase nobody can read them, and it cannot be recovered. Without this, the connections arrive without their saved logins.
+3. On the other installation, press **Import…** and choose the file. Tick what to import. Connections that are already there (same name, type and address) are skipped unless you tick them; then choose **Import as a copy** or **Replace the one here**. Type the passphrase if the file holds passwords.
+
+The file holds every setting, the icon, the owner and the assignments. Owners, users and groups are matched by name: those that exist on the new installation get their access back, and the summary lists the ones that were not found. Connections whose owner was not found belong to the admin who imports them. A link to a Proxmox virtual machine is kept when a server with the same name is set up there. Pools keep the members that are imported with them. Direct links to a connection change, because imported connections get new links.
+
+Only admins can export and import. Both are written to the activity log.
 
 ## Updating
 

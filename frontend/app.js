@@ -5899,52 +5899,60 @@ function closeUsersModal() {
 }
 
 function renderUsersTable(users) {
-  const tbody = document.getElementById('users-table-body');
-  tbody.innerHTML = users.map(u => {
+  const list = document.getElementById('users-table-body');
+  list.innerHTML = users.map(u => {
     const avatarHtml = u.avatar_data && u.avatar_data.startsWith('data:image')
-      ? `<img src="${u.avatar_data}" style="width: 24px; height: 24px; border-radius: 50%; object-fit: cover; vertical-align: middle; margin-right: 8px;">`
-      : `<span style="width: 24px; height: 24px; border-radius: 50%; background: var(--woofson-bg-active); border: 1px solid var(--woofson-border); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: var(--woofson-accent); margin-right: 8px; vertical-align: middle;">${(u.username[0] || 'U').toUpperCase()}</span>`;
+      ? `<img class="user-row-avatar" src="${u.avatar_data}" alt="">`
+      : `<span class="user-row-avatar user-row-initial">${escapeHtml((u.username[0] || 'U').toUpperCase())}</span>`;
 
-    const roleName = u.role.toLowerCase() === 'admin' ? 'ADMIN' : u.role.toUpperCase();
+    const roleName = u.role.toUpperCase();
     const statusBadge = u.is_active
-      ? `<span class="badge" style="background: rgba(16,185,129,0.15); color: #10b981; border: 1px solid rgba(16,185,129,0.3); font-size: 10px; padding: 2px 6px; border-radius: 4px; font-weight: 700;">ACTIVE</span>`
-      : `<span class="badge" style="background: rgba(239,68,68,0.15); color: #ef4444; border: 1px solid rgba(239,68,68,0.3); font-size: 10px; padding: 2px 6px; border-radius: 4px; font-weight: 700;">DISABLED</span>`;
+      ? `<span class="user-status on" title="May sign in">ACTIVE</span>`
+      : `<span class="user-status off" title="Cannot sign in">DISABLED</span>`;
+    const twoFactor = !['local', 'ldap'].includes(u.auth_provider)
+      ? ''
+      : u.two_factor
+        ? '<span class="tf-pill on" title="Two-factor authentication is on">2FA ON</span>'
+        : '<span class="tf-pill off" title="Two-factor authentication is off">2FA off</span>';
+    const providerTitle = u.auth_provider === 'ldap'
+      ? 'Directory account: signs in with the directory password; the role follows the directory groups at every sign-in'
+      : 'How this user signs in';
+    const groups = u.groups && u.groups.length
+      ? `<span class="user-row-meta" title="Groups">Groups: ${u.groups.map(escapeHtml).join(', ')}</span>`
+      : '';
 
     const toggleBtn = u.is_active
       ? `<button class="btn btn-secondary btn-sm" onclick="toggleUserStatus('${u.id}', false)" title="Disable user login">Disable</button>`
       : `<button class="btn btn-sm" style="color: #10b981; border-color: rgba(16,185,129,0.4);" onclick="toggleUserStatus('${u.id}', true)" title="Enable user login">Enable</button>`;
 
     return `
-      <tr>
-        <td>
-          <div style="display: flex; align-items: center;">
-            ${avatarHtml}
-            <div>
-              <strong>${escapeHtml(u.username)}</strong>
-              ${u.display_name && u.display_name !== u.username ? `<span class="text-muted text-sm" style="margin-left: 4px;">(${escapeHtml(u.display_name)})</span>` : ''}
-            </div>
+      <div class="user-row">
+        <div class="user-row-who">
+          ${avatarHtml}
+          <div class="user-row-names">
+            <div><strong>${escapeHtml(u.username)}</strong>${u.display_name && u.display_name !== u.username ? ` <span class="text-muted text-sm">(${escapeHtml(u.display_name)})</span>` : ''}</div>
+            <div class="user-row-meta">${u.email ? escapeHtml(u.email) : 'No email'}</div>
           </div>
-        </td>
-        <td class="text-muted text-sm">${u.email ? escapeHtml(u.email) : '—'}</td>
-        <td><span class="user-role-badge">${roleName}</span></td>
-        <td><span class="pane-protocol-badge"${u.auth_provider === 'ldap' ? ' title="Directory account: signs in with the directory password; the role follows the directory groups at every sign-in"' : ''}>${u.auth_provider.toUpperCase()}</span></td>
-        <td class="text-muted text-sm">${u.groups && u.groups.length ? u.groups.map(escapeHtml).join(', ') : '—'}</td>
-        <td>${!['local', 'ldap'].includes(u.auth_provider) ? '<span class="text-muted text-sm">provider</span>' : u.two_factor ? '<span class="tf-pill on">ON</span>' : '<span class="tf-pill off">off</span>'}</td>
-        <td><input type="checkbox" class="user-customize" ${u.can_customize !== false ? 'checked' : ''} onchange="setUserCustomize('${escapeHtml(u.id)}', this)" title="May arrange their own Home page: order, hidden tiles, titles and icons" aria-label="May arrange their own Home page" /></td>
-        <td>${statusBadge}</td>
-        <td class="text-muted">${new Date(u.created_at).toLocaleDateString()}</td>
-        <td>
-          <div style="display: flex; gap: 4px;">
-            ${toggleBtn}
-            ${u.auth_provider === 'local' ? `<button class="btn btn-secondary btn-sm" data-reset-user="${escapeHtml(u.id)}" data-reset-name="${escapeHtml(u.username)}" data-reset-email="${escapeHtml(u.email || '')}" title="Give this user a new password">Reset password</button>` : ''}
-            ${u.two_factor ? `<button class="btn btn-secondary btn-sm" onclick="resetUserTwoFactor('${escapeHtml(u.id)}', '${escapeHtml(u.username)}')" title="Turn off two-factor authentication (lost phone)">Reset 2FA</button>
-              <button class="btn btn-secondary btn-sm" onclick="forgetUserDevices('${escapeHtml(u.id)}', '${escapeHtml(u.username)}')" title="Forget the devices this user chose to remember (they ask for a code again)">Forget devices</button>` : ''}
-            <button class="btn btn-secondary btn-sm text-danger" onclick="deleteUser('${u.id}')">Delete</button>
-          </div>
-        </td>
-      </tr>
+        </div>
+        <div class="user-row-tags">
+          <span class="user-role-badge" title="Role">${roleName}</span>
+          <span class="pane-protocol-badge" title="${providerTitle}">${escapeHtml(u.auth_provider.toUpperCase())}</span>
+          ${twoFactor}
+          ${statusBadge}
+          <label class="user-row-check" title="May arrange their own Home page: order, hidden tiles, titles and icons"><input type="checkbox" class="user-customize" ${u.can_customize !== false ? 'checked' : ''} onchange="setUserCustomize('${escapeHtml(u.id)}', this)" /> Own Home</label>
+          ${groups}
+          <span class="user-row-meta" title="Created">Created ${new Date(u.created_at).toLocaleDateString()}</span>
+        </div>
+        <div class="user-row-actions">
+          ${toggleBtn}
+          ${u.auth_provider === 'local' ? `<button class="btn btn-secondary btn-sm" data-reset-user="${escapeHtml(u.id)}" data-reset-name="${escapeHtml(u.username)}" data-reset-email="${escapeHtml(u.email || '')}" title="Give this user a new password">Reset password</button>` : ''}
+          ${u.two_factor ? `<button class="btn btn-secondary btn-sm" onclick="resetUserTwoFactor('${escapeHtml(u.id)}', '${escapeHtml(u.username)}')" title="Turn off two-factor authentication (lost phone)">Reset 2FA</button>
+            <button class="btn btn-secondary btn-sm" onclick="forgetUserDevices('${escapeHtml(u.id)}', '${escapeHtml(u.username)}')" title="Forget the devices this user chose to remember (they ask for a code again)">Forget devices</button>` : ''}
+          <button class="btn btn-secondary btn-sm text-danger" onclick="deleteUser('${u.id}')">Delete</button>
+        </div>
+      </div>
     `;
-  }).join('');
+  }).join('') || '<div class="text-muted text-sm">No users.</div>';
 }
 
 async function setUserCustomize(userId, box) {
@@ -6210,6 +6218,7 @@ async function loadAdminConnections() {
   body.innerHTML = list
     .map((c) => `
       <tr>
+        <td class="conn-pick-cell"><input type="checkbox" class="conn-pick" value="${escapeHtml(c.id)}" ${connPicked.has(c.id) ? 'checked' : ''} aria-label="Select ${escapeHtml(c.name)}" /></td>
         <td><span style="display:inline-flex;align-items:center;gap:8px;">${connIconHtml(c.icon, c.protocol, 'conn-icon-sm')}<strong>${escapeHtml(c.name)}</strong></span></td>
         <td><span class="pane-protocol-badge">${PROTOCOL_LABELS[c.protocol] || c.protocol.toUpperCase()}</span> <code>${c.protocol === 'local_pty' ? 'Remote server' : `${escapeHtml(c.host)}:${c.port}`}</code></td>
         <td>${c.is_global ? '<span class="text-danger" style="font-weight:700;">Global</span>' : 'Private'}</td>
@@ -6218,10 +6227,13 @@ async function loadAdminConnections() {
         <td style="white-space:nowrap;">
           <button class="btn btn-secondary btn-sm" data-conn-edit="${escapeHtml(c.id)}">Edit</button>
           <button class="btn btn-secondary btn-sm" data-conn-scope="${escapeHtml(c.id)}" data-global="${c.is_global ? '1' : ''}">${c.is_global ? 'Make private' : 'Make global'}</button>
+          <button class="btn btn-secondary btn-sm" data-conn-export="${escapeHtml(c.id)}" title="Save this connection to a file">Export</button>
         </td>
       </tr>`)
     .join('');
   state.connections = list;
+  for (const id of [...connPicked]) if (!list.some((c) => c.id === id)) connPicked.delete(id);
+  updateConnPicks();
 }
 
 document.addEventListener('click', async (e) => {
@@ -10027,4 +10039,221 @@ async function brandResetAll() {
   const ok = await uiConfirm('Reset the logo, texts, wallpapers and accent colour to Remote\'s defaults? Uploaded pictures are deleted.', { title: 'Reset branding', okText: 'Reset all', danger: true });
   if (!ok) return;
   await saveBranding({ title: '', subtitle: '', logo: null, wallpapers: [], accent: null });
+}
+
+// ==========================================================================
+// Admin: export and import connections (moving between installations)
+// ==========================================================================
+const connPicked = new Set();
+let connIoAction = null;
+let connImportFile = null;
+
+function updateConnPicks() {
+  const btn = document.getElementById('conn-export-selected');
+  if (!btn) return;
+  btn.disabled = connPicked.size === 0;
+  btn.textContent = connPicked.size ? `Export selected (${connPicked.size})` : 'Export selected';
+  const all = document.getElementById('conn-pick-all');
+  const total = document.querySelectorAll('#admin-conn-body .conn-pick').length;
+  all.checked = total > 0 && connPicked.size === total;
+  all.indeterminate = connPicked.size > 0 && connPicked.size < total;
+}
+
+document.addEventListener('change', (e) => {
+  if (e.target.matches('#admin-conn-body .conn-pick')) {
+    if (e.target.checked) connPicked.add(e.target.value);
+    else connPicked.delete(e.target.value);
+    updateConnPicks();
+  } else if (e.target.id === 'conn-pick-all') {
+    document.querySelectorAll('#admin-conn-body .conn-pick').forEach((box) => {
+      box.checked = e.target.checked;
+      if (box.checked) connPicked.add(box.value);
+      else connPicked.delete(box.value);
+    });
+    updateConnPicks();
+  } else if (e.target.id === 'conn-import-file') {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (file) startConnImport(file);
+  } else if (e.target.id === 'conn-io-secrets') {
+    document.getElementById('conn-io-pass-fields').style.display = e.target.checked ? '' : 'none';
+    if (e.target.checked) document.getElementById('conn-io-pass').focus();
+  } else if (e.target.matches('.conn-io-item')) {
+    const sel = e.target.closest('.conn-io-row').querySelector('select');
+    if (sel) sel.disabled = !e.target.checked;
+    updateImportCount();
+  } else if (e.target.id === 'conn-io-all') {
+    document.querySelectorAll('.conn-io-item').forEach((box) => {
+      box.checked = e.target.checked;
+      const sel = box.closest('.conn-io-row').querySelector('select');
+      if (sel) sel.disabled = !box.checked;
+    });
+    updateImportCount();
+  }
+});
+
+document.addEventListener('click', (e) => {
+  if (e.target.closest('#conn-export-selected')) openConnExport([...connPicked]);
+  else if (e.target.closest('#conn-export-all')) openConnExport(null);
+  else if (e.target.closest('#conn-import')) document.getElementById('conn-import-file').click();
+  else if (e.target.closest('[data-conn-export]')) openConnExport([e.target.closest('[data-conn-export]').dataset.connExport]);
+  else if (e.target.closest('#conn-io-ok') && connIoAction) connIoAction();
+});
+
+function showConnIo(title, html, okText, action) {
+  document.getElementById('conn-io-title').textContent = title;
+  document.getElementById('conn-io-body').innerHTML = html;
+  const ok = document.getElementById('conn-io-ok');
+  ok.textContent = okText;
+  ok.style.display = action ? '' : 'none';
+  ok.disabled = false;
+  document.getElementById('conn-io-cancel').textContent = action ? 'Cancel' : 'Close';
+  connIoAction = action;
+  document.getElementById('conn-io').style.display = 'flex';
+}
+
+function closeConnIo() {
+  document.getElementById('conn-io').style.display = 'none';
+  document.getElementById('conn-io-body').innerHTML = '';
+  connIoAction = null;
+  connImportFile = null;
+}
+
+function openConnExport(ids) {
+  const count = ids ? ids.length : (state.connections || []).length;
+  if (!count) return;
+  const what = ids && ids.length === 1
+    ? `<strong>${escapeHtml(((state.connections || []).find((c) => c.id === ids[0]) || {}).name || 'This connection')}</strong> is saved to a file`
+    : `<strong>${count} connection${count === 1 ? '' : 's'}</strong> ${count === 1 ? 'is' : 'are'} saved to a file`;
+  showConnIo('Export connections', `
+    <p class="conn-io-text">${what}, with all settings, icons, owner and assignments (by user and group name). Import the file in the Admin panel of another Remote.</p>
+    <label class="pw-check"><input type="checkbox" id="conn-io-secrets" /> <span>Include passwords and keys</span></label>
+    <div id="conn-io-pass-fields" style="display:none;">
+      <p class="pw-hint">They are locked in the file with a passphrase you choose now. You type it again when importing. Without it nobody can read them, and it cannot be recovered.</p>
+      <input type="password" id="conn-io-pass" class="form-input" placeholder="Passphrase (at least 10 characters)" autocomplete="new-password" />
+      <input type="password" id="conn-io-pass2" class="form-input" placeholder="Type it again" autocomplete="new-password" />
+    </div>
+    <p class="pw-hint">Without passwords, the connections arrive without their saved logins.</p>
+    <div id="conn-io-error" class="conn-io-error"></div>`, 'Export', () => doConnExport(ids));
+}
+
+async function doConnExport(ids) {
+  const err = document.getElementById('conn-io-error');
+  const secrets = document.getElementById('conn-io-secrets').checked;
+  const pass = document.getElementById('conn-io-pass').value;
+  if (secrets) {
+    if (pass.length < 10) { err.textContent = 'The passphrase needs at least 10 characters.'; return; }
+    if (pass !== document.getElementById('conn-io-pass2').value) { err.textContent = 'The two passphrases are not the same.'; return; }
+  }
+  const ok = document.getElementById('conn-io-ok');
+  ok.disabled = true;
+  err.textContent = '';
+  const res = await apiFetch('api/admin/connections/export', { method: 'POST', body: JSON.stringify({ ids, passphrase: secrets ? pass : null }) });
+  ok.disabled = false;
+  if (!res.ok) { err.textContent = await readError(res, 'Could not export'); return; }
+  const blob = await res.blob();
+  const name = (/filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '') || [])[1] || 'remote-connections.json';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  const unreadable = Number(res.headers.get('X-Unreadable-Secrets') || 0);
+  closeConnIo();
+  showToast(unreadable
+    ? `Exported. ${unreadable} saved password${unreadable === 1 ? '' : 's'} could not be read and ${unreadable === 1 ? 'was' : 'were'} left out.`
+    : `Exported to ${name}`, unreadable ? 'warning' : 'success');
+}
+
+async function startConnImport(file) {
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch (e) {
+    showToast('This file is not a Remote connections file', 'danger');
+    return;
+  }
+  const res = await apiFetch('api/admin/connections/import/check', { method: 'POST', body: JSON.stringify(data) });
+  if (!res.ok) { showToast(await readError(res, 'Could not read the file'), 'danger'); return; }
+  const check = await res.json();
+  connImportFile = data;
+  const rows = check.connections.map((c) => `
+    <div class="conn-io-row${c.exists ? ' exists' : ''}">
+      <label class="conn-io-pick">
+        <input type="checkbox" class="conn-io-item" value="${c.index}" ${c.exists ? '' : 'checked'} />
+        <span class="conn-io-name">${escapeHtml(c.name || '(no name)')}</span>
+      </label>
+      <span class="pane-protocol-badge">${escapeHtml(PROTOCOL_LABELS[c.protocol] || c.protocol)}</span>
+      <span class="conn-io-target">${c.protocol === 'local_pty' ? 'Remote server' : c.protocol === 'pool' ? '' : `${escapeHtml(c.host)}${c.port ? ':' + c.port : ''}`}</span>
+      ${c.exists ? `<span class="conn-io-exists" title="A connection with the same name, type and address is already here">Already here</span>
+        <select class="form-input conn-io-action" data-index="${c.index}" disabled>
+          <option value="copy">Import as a copy</option>
+          <option value="replace">Replace the one here</option>
+        </select>` : ''}
+    </div>`).join('');
+  const existing = check.connections.filter((c) => c.exists).length;
+  showConnIo('Import connections', `
+    <p class="conn-io-text">Tick the connections to import.${existing ? ` ${existing} ${existing === 1 ? 'is' : 'are'} already here and ${existing === 1 ? 'is' : 'are'} skipped unless you tick ${existing === 1 ? 'it' : 'them'}.` : ''}</p>
+    <label class="pw-check conn-io-allrow"><input type="checkbox" id="conn-io-all" /> <span>All</span></label>
+    <div class="conn-io-list">${rows || '<div class="text-muted text-sm">The file holds no connections.</div>'}</div>
+    ${check.has_secrets ? `<div class="conn-io-pass-row">
+      <label class="conn-io-label" for="conn-io-pass">Passphrase for the saved passwords</label>
+      <input type="password" id="conn-io-pass" class="form-input" placeholder="Leave empty to import without passwords" autocomplete="off" />
+    </div>` : ''}
+    <div id="conn-io-error" class="conn-io-error"></div>`, 'Import', doConnImport);
+  updateImportCount();
+}
+
+function updateImportCount() {
+  const boxes = [...document.querySelectorAll('.conn-io-item')];
+  const n = boxes.filter((b) => b.checked).length;
+  const ok = document.getElementById('conn-io-ok');
+  if (!ok || !connImportFile) return;
+  ok.textContent = n ? `Import ${n}` : 'Import';
+  ok.disabled = n === 0;
+  const all = document.getElementById('conn-io-all');
+  if (all) {
+    all.checked = boxes.length > 0 && n === boxes.length;
+    all.indeterminate = n > 0 && n < boxes.length;
+  }
+}
+
+async function doConnImport() {
+  const err = document.getElementById('conn-io-error');
+  const items = [...document.querySelectorAll('.conn-io-item')].map((box) => {
+    const sel = box.closest('.conn-io-row').querySelector('select');
+    return { index: Number(box.value), action: !box.checked ? 'skip' : sel ? sel.value : 'new' };
+  });
+  const passEl = document.getElementById('conn-io-pass');
+  const ok = document.getElementById('conn-io-ok');
+  ok.disabled = true;
+  err.textContent = '';
+  const res = await apiFetch('api/admin/connections/import', {
+    method: 'POST',
+    body: JSON.stringify({ file: connImportFile, passphrase: passEl ? passEl.value : null, items }),
+  });
+  ok.disabled = false;
+  if (!res.ok) {
+    err.textContent = await readError(res, 'Could not import');
+    if (passEl) passEl.focus();
+    return;
+  }
+  const r = await res.json();
+  const line = (label, list) => list && list.length ? `<li>${label}: ${list.map(escapeHtml).join(', ')}</li>` : '';
+  const notes = [
+    line('Users not found here (left out)', r.missing_users),
+    line('Groups not found here (left out)', r.missing_groups),
+    line('Virtual machine servers not found here (link dropped)', r.missing_vm_servers),
+    r.dropped_members ? `<li>${r.dropped_members} pool member${r.dropped_members === 1 ? ' was' : 's were'} not in the file or not imported, and ${r.dropped_members === 1 ? 'was' : 'were'} left out of the pool.</li>` : '',
+    r.passwords_left_out ? `<li>${r.passwords_left_out} saved password${r.passwords_left_out === 1 ? '' : 's'} left out (no passphrase).</li>` : '',
+    line('Not imported', r.failed),
+  ].join('');
+  connImportFile = null;
+  showConnIo('Import finished', `
+    <p class="conn-io-text"><strong>${r.added} added</strong>, ${r.replaced} replaced, ${r.skipped} skipped${r.passwords ? `, ${r.passwords} saved password${r.passwords === 1 ? '' : 's'} brought along` : ''}.</p>
+    ${notes ? `<ul class="conn-io-notes">${notes}</ul>` : '<p class="pw-hint">Everything came across.</p>'}
+    <p class="pw-hint">Connections whose owner was not found here belong to you now.</p>`, '', null);
+  loadAdminConnections();
+  if (typeof loadConnections === 'function') loadConnections();
 }

@@ -42,6 +42,7 @@ mod proxy;
 mod recordings;
 mod security;
 mod share;
+mod transfer;
 mod vms;
 
 /// Background jobs of the server (idle virtual machines, #9).
@@ -209,6 +210,18 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/vm-states", get(vms::api_vm_states))
         .route("/api/launcher", get(launcher::api_get_launcher))
         .route("/api/admin/launcher", put(launcher::api_set_launcher))
+        .route(
+            "/api/admin/connections/export",
+            post(transfer::api_export_connections).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
+        )
+        .route(
+            "/api/admin/connections/import/check",
+            post(transfer::api_import_check).layer(DefaultBodyLimit::max(transfer::MAX_IMPORT)),
+        )
+        .route(
+            "/api/admin/connections/import",
+            post(transfer::api_import_connections).layer(DefaultBodyLimit::max(transfer::MAX_IMPORT)),
+        )
         .route(
             "/api/home-backgrounds",
             post(launcher::api_upload_background).layer(DefaultBodyLimit::max(launcher::MAX_BACKGROUND + 64 * 1024)),

@@ -4,6 +4,19 @@ All notable changes to Remote are documented here. The project follows [Semantic
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Export and import connections** (Admin > Connections): all, the ticked ones, or one, to a file that another Remote imports. Settings, icons, owner and assignments come along (users and groups matched by name); saved passwords and keys only when a passphrase is chosen, locked in the file with it. On import you choose what to bring in, and for connections that are already there whether to skip, copy or replace them; a summary lists users, groups and virtual machine servers that were not found. ([guide](docs/getting-started.md#moving-connections-to-another-remote))
+
+### Changed
+- Admin > Users & Groups: users are listed as rows that wrap instead of a wide table, and no admin page scrolls sideways any more, also on phones.
+- The connection editor, the user dialog, group members and the icon picker keep one size while open; longer content scrolls inside, and the buttons stay in place.
+
+### Fixed
+- The title bar of the connection editor no longer shrinks on the longer tabs (General, Display).
+- Changing a connection's owner in the editor is saved (it was silently kept as before).
+
 ## [0.26.0] - 2026-11-30
 
 ### Upgrading from 0.25.0

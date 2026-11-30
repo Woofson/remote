@@ -1975,6 +1975,7 @@ kbd {
     width: auto;
     flex-direction: row;
     overflow-x: auto;
+    flex-shrink: 0;
     border-right: none;
     border-bottom: 1px solid var(--woofson-border);
   }
@@ -4492,7 +4493,8 @@ html.touch-ui .remote-pane.maximized-pane:has(> .pane-body > .pane-tab-body.has-
 /* Admin > Directory */
 .dir-wide { width: min(420px, 100%); }
 .dir-mono { font-family: var(--font-mono); font-size: 11px; }
-.dir-attr { width: 150px; }
+.dir-attr { width: 150px; min-width: 0; flex: 0 1 150px; }
+.sec-field:has(.dir-attr) { flex-wrap: wrap; }
 #dir-kind { width: auto; min-width: 190px; }
 .dir-test-result {
   margin: 6px 0 4px;
@@ -4768,3 +4770,200 @@ html.touch-ui .remote-pane.maximized-pane:has(> .pane-body > .pane-tab-body.has-
 .tile-edit-icon { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
 #tile-edit .ui-dialog-body label { display: block; margin: 8px 0 4px; }
 .user-customize { width: 15px; height: 15px; cursor: pointer; accent-color: var(--woofson-accent, #f59e0b); }
+
+/* ==========================================================================
+   Admin panel: no sideways scrolling. Users are wrapping rows; the other tables
+   wrap long text and their buttons, and turn into stacked rows on phones.
+   ========================================================================== */
+.users-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+.user-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--woofson-border, #3f3f46);
+  border-radius: 6px;
+  background: var(--woofson-bg-void, #121214);
+  font-size: 12px;
+}
+.user-row-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.user-row-names { min-width: 0; }
+.user-row-names > div { overflow-wrap: anywhere; }
+.user-row-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.user-row-initial {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--woofson-bg-active);
+  border: 1px solid var(--woofson-border);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--woofson-accent);
+}
+.user-row-meta {
+  font-size: 11px;
+  color: var(--woofson-text-muted, #a1a1aa);
+  overflow-wrap: anywhere;
+}
+.user-row-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  flex: 2 1 260px;
+  min-width: 0;
+}
+.user-status {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-weight: 700;
+}
+.user-status.on { background: rgba(16,185,129,0.15); color: #10b981; border: 1px solid rgba(16,185,129,0.3); }
+.user-status.off { background: rgba(239,68,68,0.15); color: #ef4444; border: 1px solid rgba(239,68,68,0.3); }
+.user-row-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--woofson-text-muted, #a1a1aa);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.user-row-check input { margin: 0; }
+.user-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+.panel-content .data-table td { overflow-wrap: anywhere; }
+.panel-content .data-table td:last-child { white-space: normal !important; }
+.panel-content .data-table td code { overflow-wrap: anywhere; white-space: normal; }
+
+@media (max-width: 700px) {
+  .panel-nav-btn { white-space: nowrap; flex-shrink: 0; }
+}
+
+@media (max-width: 599.98px) {
+  .panel-content .data-table thead { display: none; }
+  .panel-content .data-table,
+  .panel-content .data-table tbody { display: block; }
+  .panel-content .data-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    padding: 8px 4px;
+    border-bottom: 1px solid rgba(63, 63, 70, 0.4);
+  }
+  .panel-content .data-table td {
+    display: block;
+    padding: 0;
+    border: none;
+    white-space: normal !important;
+  }
+  .panel-content .data-table td:last-child { flex-basis: 100%; }
+}
+
+/* ==========================================================================
+   Dialogs keep one size while open: the content scrolls inside, and the
+   buttons stay in the same place at the bottom.
+   ========================================================================== */
+.conn-edit-box {
+  height: min(720px, calc(100vh - 32px));
+  height: min(720px, calc(100dvh - 32px));
+}
+
+.user-edit-box {
+  width: 440px;
+  max-width: calc(100vw - 32px);
+  height: min(600px, calc(100vh - 32px));
+  height: min(600px, calc(100dvh - 32px));
+}
+#user-edit-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+#user-edit-form .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+#user-edit-form .modal-footer { flex-shrink: 0; margin-top: auto; }
+
+#group-members-box {
+  height: min(520px, calc(100vh - 32px));
+  height: min(520px, calc(100dvh - 32px));
+}
+#group-members-box .ui-dialog-body { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+#group-members-box .members-list { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; }
+#group-members-box .ui-dialog-footer { flex-shrink: 0; }
+
+.icon-picker-box .icon-grid {
+  height: min(360px, calc(100vh - 220px));
+  height: min(360px, calc(100dvh - 220px));
+  max-height: none;
+}
+
+/* A dialog's title bar and button bar never shrink; only the middle scrolls. */
+.modal-box > .modal-header,
+.modal-box > .modal-footer,
+.modal-box > form > .modal-footer,
+.modal-box > .ui-dialog-header,
+.modal-box > .ui-dialog-footer {
+  flex-shrink: 0;
+}
+
+/* Admin: export / import connections */
+.conn-io-bar { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 10px; }
+.conn-pick-cell { width: 28px; }
+.conn-pick-cell input { margin: 0; }
+.conn-io-box {
+  width: 560px;
+  height: min(560px, calc(100vh - 32px));
+  height: min(560px, calc(100dvh - 32px));
+}
+#conn-io-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.conn-io-text { margin: 0; font-size: 12.5px; line-height: 1.5; }
+.conn-io-error { color: #f87171; font-size: 12px; min-height: 16px; }
+.conn-io-list { display: flex; flex-direction: column; gap: 4px; }
+.conn-io-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--woofson-border, #3f3f46);
+  border-radius: 6px;
+  background: var(--woofson-bg-void, #121214);
+  font-size: 12px;
+}
+.conn-io-pick { display: inline-flex; align-items: center; gap: 6px; flex: 1 1 160px; min-width: 0; cursor: pointer; }
+.conn-io-pick input { margin: 0; flex-shrink: 0; }
+.conn-io-name { font-weight: 600; overflow-wrap: anywhere; }
+.conn-io-target { color: var(--woofson-text-muted); font-family: var(--font-mono); font-size: 11px; overflow-wrap: anywhere; }
+.conn-io-exists { font-size: 10px; font-weight: 700; color: var(--woofson-accent, #f59e0b); text-transform: uppercase; letter-spacing: 0.4px; }
+.conn-io-action { width: auto; height: 28px; padding: 0 6px; font-size: 12px; margin-left: auto; }
+.conn-io-pass-row { display: flex; flex-direction: column; gap: 4px; }
+.conn-io-notes { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.6; color: var(--woofson-text-muted); overflow-wrap: anywhere; }
+#conn-io-pass-fields { display: flex; flex-direction: column; gap: 8px; }
+.conn-io-label { font-size: 11px; font-weight: 600; color: var(--woofson-text-muted); }

@@ -1353,6 +1353,7 @@ impl Database {
                 allow_clipboard = excluded.allow_clipboard,
                 allow_transfer = excluded.allow_transfer,
                 view_only = excluded.view_only,
+                created_by = COALESCE(excluded.created_by, connections.created_by),
                 updated_at = excluded.updated_at",
             params![
                 record.id,
@@ -1376,6 +1377,14 @@ impl Database {
             ],
         )?;
         Ok(())
+    }
+
+    /// Every connection's id, oldest first.
+    pub fn list_connection_ids(&self) -> SqlResult<Vec<String>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare("SELECT id FROM connections ORDER BY created_at, name")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        rows.collect()
     }
 
     pub fn delete_connection(&self, id: &str) -> SqlResult<()> {
