@@ -4,6 +4,16 @@ All notable changes to Remote are documented here. The project follows [Semantic
 
 ---
 
+## [0.24.0] - 2026-11-30
+
+### Upgrading from 0.23.0
+- Nothing to do. Pools only exist once an admin makes one. A new database table is created automatically.
+
+### Added
+- **Connection pools with load balancing** (#39). An admin can put several equivalent machines of one protocol behind a single entry in the connections list. Connecting sends the user to the machine with the fewest open Remote sessions, skipping machines that do not answer. "Keep me on the same machine" sends a returning user back to the machine they had before (on by default for RDP pools). When no machine answers, the first one with Wake-on-LAN set up is woken. Access works as for any connection; normal users see only the pool, while the pane and tab show the chosen machine. Connection rules, recording and printing follow the chosen machine, and the choice is in the activity log.
+
+---
+
 ## [0.23.0] - 2026-11-26
 
 ### Upgrading from 0.22.0
