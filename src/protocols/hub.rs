@@ -13,10 +13,14 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll};
-use tokio::sync::mpsc;
+use std::time::{Duration, Instant};
+use tokio::sync::{mpsc, Notify};
 use tokio_util::sync::PollSender;
 use tracing::info;
+
+use super::picture;
 
 /// Messages queued for one guest before it counts as lagging (and gets a fresh picture later).
 const GUEST_QUEUE: usize = 512;
@@ -194,12 +198,33 @@ pub enum SessionKind {
     Terminal,
 }
 
+/// How a desktop's picture travels to the owner's browser (#40).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureMode {
+    /// Local network: every update, uncompressed, as the session sends it.
+    Lan,
+    /// Internet: compressed, and only the newest picture once the browser has drawn the last.
+    Internet,
+}
+
+impl PictureMode {
+    /// From a connection's settings (`"network": "lan" | "internet"`); internet unless set.
+    pub fn from_settings(settings_json: &str) -> Self {
+        let v: Value = serde_json::from_str(settings_json).unwrap_or(Value::Null);
+        match v.get("network").and_then(|n| n.as_str()) {
+            Some("lan") => PictureMode::Lan,
+            _ => PictureMode::Internet,
+        }
+    }
+}
+
 pub struct HubConfig {
     pub owner_name: String,
     pub conn_name: String,
     pub conn_icon: Option<String>,
     pub protocol: String,
     pub kind: SessionKind,
+    pub picture_mode: PictureMode,
     pub cols: u16,
     pub rows: u16,
     /// Guests with control may paste into the session (the connection allows browser to remote).
@@ -252,6 +277,8 @@ struct Hub {
     cols: u16,
     rows: u16,
     recorder: Option<crate::recording::Recorder>,
+    /// Internet mode (#40): pictures on their way to the owner's browser.
+    picture_flow: Option<Arc<PictureFlow>>,
 }
 
 async fn run(
@@ -261,27 +288,16 @@ async fn run(
     proto_in: mpsc::Sender<Message>,
     mut proto_out: mpsc::Receiver<Message>,
 ) {
-    let (mut owner_sink, mut owner_stream) = owner_ws.split();
-    let (owner_tx, mut owner_rx) = mpsc::channel::<Message>(256);
-    let (owner_urgent, mut urgent_rx) = mpsc::channel::<Message>(8);
-    tokio::spawn(async move {
-        loop {
-            // Urgent messages first; pictures still queued after a close are dropped.
-            let m = tokio::select! {
-                biased;
-                Some(m) = urgent_rx.recv() => m,
-                m = owner_rx.recv() => match m {
-                    Some(m) => m,
-                    None => break,
-                },
-            };
-            let closing = matches!(m, Message::Close(_));
-            if owner_sink.send(m).await.is_err() || closing {
-                break;
-            }
-        }
-        let _ = owner_sink.close().await;
-    });
+    let (owner_sink, mut owner_stream) = owner_ws.split();
+    let (owner_tx, owner_rx) = mpsc::channel::<Message>(256);
+    let (owner_urgent, urgent_rx) = mpsc::channel::<Message>(8);
+    let picture_flow = (cfg.kind == SessionKind::Graphics && cfg.picture_mode == PictureMode::Internet)
+        .then(|| Arc::new(PictureFlow::default()));
+    if let Some(flow) = picture_flow.clone() {
+        tokio::spawn(write_owner_internet(owner_sink, owner_rx, urgent_rx, flow));
+    } else {
+        tokio::spawn(write_owner_lan(owner_sink, owner_rx, urgent_rx));
+    }
 
     let (cmd_tx, mut cmd_rx) = mpsc::channel::<HubCmd>(16);
     let (guest_in_tx, mut guest_in_rx) = mpsc::channel::<(u64, Option<Message>)>(256);
@@ -290,6 +306,7 @@ async fn run(
     let mut hub = Hub {
         session_id: new_token(12),
         recorder,
+        picture_flow,
         cols: cfg.cols,
         rows: cfg.rows,
         cfg,
@@ -483,6 +500,14 @@ impl Hub {
     // ---- input from the owner ----
 
     async fn from_owner(&mut self, m: Message) {
+        if let Message::Binary(b) = &m {
+            if b.first() == Some(&picture::PACKET_ACK) {
+                if let Some(flow) = &self.picture_flow {
+                    flow.drawn();
+                }
+                return;
+            }
+        }
         if let Message::Text(t) = &m {
             if let Some(v) = parse_control(t) {
                 match v.get("type").and_then(|x| x.as_str()) {
@@ -581,6 +606,8 @@ impl Hub {
             Message::Binary(_) if !control => return,
             // The microphone (#37) is the owner's: a guest's sound never reaches the session.
             Message::Binary(b) if b.first() == Some(&0x11) => return,
+            // Only the owner's browser paces the picture (#40).
+            Message::Binary(b) if b.first() == Some(&picture::PACKET_ACK) => return,
             Message::Binary(_) => {}
             _ => return,
         }
@@ -794,6 +821,137 @@ impl Hub {
             info!("Session relay: shared session ended, {} link(s) closed", self.links.len());
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sending to the owner's browser
+// ---------------------------------------------------------------------------------------------
+
+/// Internet mode: updates on their way to the browser and not yet drawn.
+#[derive(Default)]
+struct PictureFlow {
+    in_flight: AtomicUsize,
+    drawn: Notify,
+}
+
+impl PictureFlow {
+    /// The browser drew one update.
+    fn drawn(&self) {
+        let _ = self.in_flight.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
+        self.drawn.notify_one();
+    }
+}
+
+/// Updates allowed on their way at once: two hides the round trip without letting the
+/// picture fall behind.
+const IN_FLIGHT: usize = 2;
+/// A browser that has not answered for this long is not waited for any more (a lost answer
+/// must never freeze the picture).
+const DRAWN_GIVE_UP: Duration = Duration::from_secs(10);
+
+/// Local network: everything in order; urgent messages (a desktop's "ended" and close) first,
+/// pictures still queued after a close are dropped.
+async fn write_owner_lan<S>(mut sink: S, mut rx: mpsc::Receiver<Message>, mut urgent_rx: mpsc::Receiver<Message>)
+where
+    S: Sink<Message> + Unpin,
+{
+    loop {
+        let m = tokio::select! {
+            biased;
+            Some(m) = urgent_rx.recv() => m,
+            m = rx.recv() => match m {
+                Some(m) => m,
+                None => break,
+            },
+        };
+        let closing = matches!(m, Message::Close(_));
+        if sink.send(m).await.is_err() || closing {
+            break;
+        }
+    }
+    let _ = sink.close().await;
+}
+
+/// Internet mode (#40): plain pictures go into a copy of the screen instead of straight out;
+/// the changed parts leave compressed whenever the browser is ready for more. Everything
+/// else (sound, notices, size changes) goes out at once, in order.
+async fn write_owner_internet<S>(
+    mut sink: S,
+    mut rx: mpsc::Receiver<Message>,
+    mut urgent_rx: mpsc::Receiver<Message>,
+    flow: Arc<PictureFlow>,
+) where
+    S: Sink<Message> + Unpin,
+{
+    let mut screen = picture::Screen::default();
+    let mut waiting_since = Instant::now();
+    'outer: loop {
+        let pending = screen.has_changes();
+        if pending && flow.in_flight.load(Ordering::Relaxed) < IN_FLIGHT {
+            let pieces = screen.take_changes();
+            let Ok(pkt) = tokio::task::spawn_blocking(move || picture::encode_update(pieces)).await else {
+                break;
+            };
+            flow.in_flight.fetch_add(1, Ordering::Relaxed);
+            waiting_since = Instant::now();
+            if sink.send(Message::Binary(pkt)).await.is_err() {
+                break;
+            }
+            continue;
+        }
+        tokio::select! {
+            biased;
+            Some(m) = urgent_rx.recv() => {
+                if pass_internet(&mut sink, &mut screen, m).await {
+                    break;
+                }
+            }
+            m = rx.recv() => match m {
+                Some(m) => {
+                    if pass_internet(&mut sink, &mut screen, m).await {
+                        break;
+                    }
+                }
+                None => break,
+            },
+            _ = flow.drawn.notified(), if pending => waiting_since = Instant::now(),
+            _ = tokio::time::sleep_until((waiting_since + DRAWN_GIVE_UP).into()), if pending => {
+                flow.in_flight.store(0, Ordering::Relaxed);
+                waiting_since = Instant::now();
+            }
+        }
+        // Take in everything else already waiting, so quick changes merge into one update.
+        while let Ok(m) = rx.try_recv() {
+            if pass_internet(&mut sink, &mut screen, m).await {
+                break 'outer;
+            }
+        }
+    }
+    let _ = sink.close().await;
+}
+
+/// One message on its way to the browser in internet mode. Returns true once the connection
+/// is closed.
+async fn pass_internet<S>(sink: &mut S, screen: &mut picture::Screen, m: Message) -> bool
+where
+    S: Sink<Message> + Unpin,
+{
+    match &m {
+        Message::Binary(b) if picture::is_plain_picture(b) => {
+            screen.apply(b);
+            return false;
+        }
+        Message::Text(t) => {
+            if let Some(v) = parse_control(t).filter(|v| v.get("type").and_then(|x| x.as_str()) == Some("init")) {
+                let dim = |k: &str| v.get(k).and_then(|x| x.as_u64()).unwrap_or(0).min(u16::MAX as u64) as u16;
+                // Changes not yet sent belong to the old size; the session redraws after this.
+                screen.resize(dim("width"), dim("height"));
+            }
+        }
+        _ => {}
+    }
+    let closing = matches!(m, Message::Close(_));
+    sink.send(m).await.is_err() || closing
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 pub mod hub;
 pub mod local_pty;
 pub mod net;
+pub mod picture;
 pub mod ssh;
 pub mod telnet;
 pub mod vnc;

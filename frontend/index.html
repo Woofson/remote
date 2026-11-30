@@ -1090,7 +1090,18 @@
 
             </div>
             <div class="conn-section" data-conn-section="display">
-            <p class="pw-hint conn-display-note" id="conn-display-note">Display options are only needed for RDP connections.</p>
+            <p class="pw-hint conn-display-note" id="conn-display-note">Display options are only needed for RDP and VNC connections.</p>
+            <div class="wol-group" id="group-network">
+              <div class="wol-title">Network</div>
+              <div class="form-group">
+                <label for="conn-network" style="font-size: 11px; font-weight: 600;">Picture over</label>
+                <select id="conn-network" class="form-input">
+                  <option value="internet" selected>Internet: compressed, skips frames on a slow connection</option>
+                  <option value="lan">Local network: uncompressed, every frame</option>
+                </select>
+              </div>
+              <p class="pw-hint">Internet works everywhere and keeps the picture current on slow connections. Local network sends the picture as it is, for the smoothest motion on a fast home or office network.</p>
+            </div>
             <!-- RDP / Windows & TLS Settings -->
             <div id="group-rdp-settings" style="display: none; background: var(--woofson-bg-header, #202024); padding: 12px; border-radius: var(--radius-md, 6px); border: 1px solid var(--woofson-border, #3f3f46); display: flex; flex-direction: column; gap: 10px;">
               <div style="font-size: 11px; font-weight: 700; color: var(--woofson-accent, #f59e0b); text-transform: uppercase; letter-spacing: 0.5px; display: flex; align-items: center; gap: 6px;">

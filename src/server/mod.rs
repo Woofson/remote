@@ -2803,6 +2803,7 @@ pub async fn ws_tunnel_handler(
             conn_name: conn_rec.name.clone(),
             conn_icon: conn_rec.icon.clone(),
             protocol: conn_rec.protocol.clone(),
+            picture_mode: crate::protocols::hub::PictureMode::from_settings(&conn_rec.settings_json),
             kind: if matches!(conn_rec.protocol.as_str(), "rdp" | "vnc") {
                 crate::protocols::hub::SessionKind::Graphics
             } else {

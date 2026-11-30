@@ -1820,6 +1820,9 @@ function openEditConnectionModal(id) {
   const editKbdEl = document.getElementById('conn-rdp-keyboard-layout');
   if (editKbdEl) editKbdEl.value = settings.keyboard_layout || 'auto';
 
+  const networkEl = document.getElementById('conn-network');
+  if (networkEl) networkEl.value = settings.network === 'lan' ? 'lan' : 'internet';
+
   const perfPresetEl = document.getElementById('conn-rdp-perf-preset');
   if (perfPresetEl) perfPresetEl.value = settings.perf_preset || 'high_speed';
   const colorDepthEl = document.getElementById('conn-rdp-color-depth');
@@ -1983,8 +1986,11 @@ function onProtocolChanged(opts = {}) {
 
   const rdpGroup = document.getElementById('group-rdp-settings');
   if (rdpGroup) rdpGroup.style.display = isRdp ? 'flex' : 'none';
+  const isDesktop = isRdp || proto === 'vnc';
   const displayNote = document.getElementById('conn-display-note');
-  if (displayNote) displayNote.style.display = isRdp ? 'none' : '';
+  if (displayNote) displayNote.style.display = isDesktop ? 'none' : '';
+  const networkGroup = document.getElementById('group-network');
+  if (networkGroup) networkGroup.style.display = isDesktop ? '' : 'none';
   const loginNote = document.getElementById('conn-login-note');
   if (loginNote) loginNote.style.display = isLocal ? '' : 'none';
   const testRow = document.getElementById('group-test');
@@ -2096,6 +2102,7 @@ async function handleSaveConnection(e) {
     ignore_cert: document.getElementById('conn-rdp-ignore-cert') ? document.getElementById('conn-rdp-ignore-cert').value === 'true' : true,
     domain: document.getElementById('conn-rdp-domain') ? document.getElementById('conn-rdp-domain').value.trim() || null : null,
     keyboard_layout: document.getElementById('conn-rdp-keyboard-layout') ? document.getElementById('conn-rdp-keyboard-layout').value : 'auto',
+    network: document.getElementById('conn-network')?.value === 'lan' ? 'lan' : 'internet',
     perf_preset: document.getElementById('conn-rdp-perf-preset') ? document.getElementById('conn-rdp-perf-preset').value : 'high_speed',
     color_depth: document.getElementById('conn-rdp-color-depth') ? parseInt(document.getElementById('conn-rdp-color-depth').value, 10) : 32,
     disable_wallpaper: document.getElementById('conn-rdp-disable-wallpaper') ? document.getElementById('conn-rdp-disable-wallpaper').checked : true,
@@ -2793,7 +2800,54 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
 
   let mouseMask = 0;
 
+  // Compressed pictures (#40) are unpacked by the browser in the background; whatever
+  // arrives meanwhile waits its turn, so everything is still drawn in order.
+  let pendingWork = 0;
+  let workChain = Promise.resolve();
   ws.onmessage = (e) => {
+    if (pendingWork === 0) {
+      const work = handleGraphicsMessage(e);
+      if (!work) return;
+      pendingWork++;
+      workChain = work.finally(() => { pendingWork--; });
+      return;
+    }
+    pendingWork++;
+    workChain = workChain.then(() => handleGraphicsMessage(e)).catch(() => {}).finally(() => { pendingWork--; });
+  };
+
+  /** Draw one compressed update: [0x05, count, (x, y, w, h, length, PNG)*count]; answer "drawn". */
+  function drawCompressedUpdate(buf) {
+    const dv = new DataView(buf);
+    const count = dv.getUint16(1, false);
+    const pieces = [];
+    let at = 3;
+    for (let i = 0; i < count && at + 12 <= buf.byteLength; i++) {
+      const x = dv.getUint16(at, false);
+      const y = dv.getUint16(at + 2, false);
+      const len = dv.getUint32(at + 8, false);
+      at += 12;
+      if (at + len > buf.byteLength) break;
+      pieces.push({ x, y, blob: new Blob([new Uint8Array(buf, at, len)], { type: 'image/png' }) });
+      at += len;
+    }
+    const opts = { colorSpaceConversion: 'none', premultiplyAlpha: 'none' };
+    return Promise.all(pieces.map((p) => createImageBitmap(p.blob, opts)))
+      .then((bitmaps) => {
+        bitmaps.forEach((bm, i) => {
+          ctx.drawImage(bm, pieces[i].x, pieces[i].y);
+          bm.close();
+        });
+        if (pieces.length) frameArrived();
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (ws.readyState === WebSocket.OPEN) ws.send(new Uint8Array([0x12]));
+      });
+  }
+
+  /** Handle one message; returns a promise when the work finishes later. */
+  function handleGraphicsMessage(e) {
     if (typeof e.data === 'string') {
       try {
         const msg = JSON.parse(e.data);
@@ -2844,7 +2898,9 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
       const dv = new DataView(e.data);
       const type = dv.getUint8(0);
 
-      if (type === 0x01) {
+      if (type === 0x05) {
+        return drawCompressedUpdate(e.data);
+      } else if (type === 0x01) {
         // Frame Tile: [0x01, x: u16, y: u16, w: u16, h: u16, rgba...]
         const x = dv.getUint16(1, false);
         const y = dv.getUint16(3, false);
@@ -2890,7 +2946,8 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
         ctx.drawImage(canvas, srcX, srcY, w, h, x, y, w, h);
       }
     }
-  };
+    return null;
+  }
 
   // Mouse Inputs
   let lastPointerPos = { x: -1, y: -1, mask: -1 };

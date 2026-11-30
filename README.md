@@ -37,6 +37,7 @@ It is a single Rust program with the web interface built in and an embedded SQLi
 **Workspace**
 - One to four panes (single, side by side, stacked, triple, 2x2), picked from the layout menu or with `Alt+1` to `Alt+4`. Your last layout is remembered.
 - Tabs: several sessions in one pane. Opening a connection into a busy pane adds a tab, and sessions in hidden tabs keep running. Drag tabs to reorder them or onto another pane to move the live session there. Your tabs are remembered on your account and come back unconnected; each connects when you open it. Remote desktops in hidden tabs or panes pause their screen updates to save bandwidth.
+- Works over slow internet connections: per connection, remote desktops send the picture compressed and always up to date, skipping frames when the connection cannot keep up, or uncompressed with every frame for a fast local network.
 - Wake-on-LAN: wake a sleeping machine before connecting, or with the Wake button in the connections list.
 - Connection pools: several equivalent machines (terminal servers, desktops) behind one entry. Remote opens the one with the fewest open sessions, skips machines that do not answer, can keep each user on the same machine, and wakes one with Wake-on-LAN when all are off. Normal users see only the pool.
 - Phones and tablets: touchpad or touchscreen mode, pinch to zoom, and a key bar with Esc, Tab, Ctrl, Alt, Win, arrows, F-keys and Ctrl+Alt+Del.
