@@ -59,7 +59,13 @@ Press **+** in the connections list.
 
 Fill in the host and login, press **Test connection** to check that the machine answers, and save. Then press **Connect**. Saved passwords are stored encrypted. For a similar machine, the **Duplicate** button in the connections list makes a copy with the same settings and saved login and opens it for editing (the copy starts without assignments).
 
-After sign-in, the **Home page** shows every connection you may use as a tile: click one to open it. The house button in the header brings Home back. Everyone can pin favourites with the star and press **Customise** to arrange their own Home page: order, hidden tiles, their own title and icon per tile, and with **Look…** the background (plain, a subtle glow, or a picture: uploaded or from a web address), tile alignment (left, centre, right) and tile size (only they see it; **Reset to default** undoes it). Admins use **Arrange for everyone** for the starting layout and look, and the **Own Home** column in Admin > Users decides who may customise.
+After sign-in, the **Home page** shows every connection you may use as a tile: click one to open it. The house button in the header brings Home back. The small buttons at the top right of the Home page:
+
+- **Search** (magnifier): finds a desktop, app or terminal. On a computer you can also just start typing; Esc clears the search.
+- **Open in**: the workspace or a floating window (where floating windows are allowed).
+- **Customise** (sliders): the greeting at the top (`{name}` becomes the person's name; empty for none), the background (plain, a subtle glow, or a picture: uploaded or from a web address), tile alignment and tile size, and **Arrange tiles…** for the order, hidden tiles and each tile's own title and icon. **Reset to default** goes back to the admins' Home page.
+
+Everyone can pin favourites with the star. Admins see two tabs in Customise: **My Home** and **Everyone** (the starting Home page for all who have not changed their own). The **Own Home** column in Admin > Users decides who may customise.
 
 On a slow internet connection, keep **Display > Picture over** on *Internet* (the default). On a fast local network, *Local network* gives the smoothest motion.
 

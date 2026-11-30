@@ -196,20 +196,29 @@
       <section id="launcher" class="launcher" hidden aria-label="Home">
         <div class="launcher-head">
           <h2 id="launcher-title">Home</h2>
-          <input type="search" id="launcher-search" class="form-input launcher-search" placeholder="Find a desktop or terminal…" autocomplete="off" spellcheck="false" aria-label="Find a desktop or terminal" />
-          <label class="launcher-open-wrap text-sm text-muted">Open in
-            <select id="launcher-open" class="form-input">
-              <option value="workspace">the workspace</option>
-              <option value="window">a floating window</option>
-            </select>
-          </label>
-          <button type="button" class="btn btn-secondary btn-sm" id="launcher-customize-btn" onclick="startLauncherArrange('user')" hidden title="Arrange your own Home page: order, hidden tiles, titles and icons">Customise</button>
-          <button type="button" class="btn btn-secondary btn-sm" id="launcher-arrange-btn" onclick="startLauncherArrange('admin')" hidden title="Choose the order of the tiles and hide some, for everyone">Arrange for everyone</button>
+          <div class="launcher-search-wrap" id="launcher-search-wrap">
+            <input type="search" id="launcher-search" class="form-input launcher-search" placeholder="Find a desktop, app or terminal…" autocomplete="off" spellcheck="false" aria-label="Find a desktop, app or terminal" tabindex="-1" />
+          </div>
+          <div class="launcher-tools">
+            <button type="button" class="ghost-btn" id="launcher-search-btn" title="Search (or just start typing)" aria-label="Search" aria-expanded="false" aria-controls="launcher-search-wrap">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            </button>
+            <div class="ghost-seg" id="launcher-open-seg" role="group" aria-label="Open connections in">
+              <button type="button" class="ghost-btn" data-launcher-open="workspace" title="Open in the workspace" aria-label="Open in the workspace">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>
+              </button>
+              <button type="button" class="ghost-btn" data-launcher-open="window" title="Open in a floating window" aria-label="Open in a floating window">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h4"/></svg>
+              </button>
+            </div>
+            <button type="button" class="ghost-btn" id="launcher-customize-btn" onclick="openHomeCustomize()" hidden title="Customise Home: greeting, background, tiles" aria-label="Customise Home">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+            </button>
+          </div>
           <div class="launcher-arrange-bar" id="launcher-arrange-bar" hidden>
             <span class="text-sm text-muted" id="launcher-arrange-text"></span>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="openLauncherLook()" title="Background, tile alignment and tile size">Look…</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="launcher-reset-btn" onclick="resetLauncherCustom()" hidden>Reset to default</button>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="cancelLauncherArrange()">Cancel</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="launcher-reset-btn" onclick="resetLauncherCustom()" hidden>Reset to default</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="cancelLauncherArrange()">Cancel</button>
             <button type="button" class="btn btn-accent btn-sm" onclick="saveLauncherArrange()">Save</button>
           </div>
         </div>

@@ -10,6 +10,8 @@ All notable changes to Remote are documented here. The project follows [Semantic
 - **Export and import connections** (Admin > Connections): all, the ticked ones, or one, to a file that another Remote imports. Settings, icons, owner and assignments come along (users and groups matched by name); saved passwords and keys only when a passphrase is chosen, locked in the file with it. On import you choose what to bring in, and for connections that are already there whether to skip, copy or replace them; a summary lists users, groups and virtual machine servers that were not found. ([guide](docs/getting-started.md#moving-connections-to-another-remote))
 
 ### Changed
+- **Home page top bar**: small ghost buttons that glow on hover replace the big search box, the Open in dropdown and the Customise and Arrange buttons. Search opens from the magnifier or by just typing; Open in is a two-icon switch (workspace or floating window).
+- **Customise Home** dialog: the greeting (new; `{name}` becomes the person's name, empty for none), background, tile alignment and size in one place, with Arrange tiles… and Reset to default. Admins switch between My Home and Everyone.
 - Admin > Users & Groups: users are listed as rows that wrap instead of a wide table, and no admin page scrolls sideways any more, also on phones.
 - The connection editor, the user dialog, group members and the icon picker keep one size while open; longer content scrolls inside, and the buttons stay in place.
 

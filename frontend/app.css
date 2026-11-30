@@ -4662,7 +4662,6 @@ html.touch-ui .remote-pane.maximized-pane:has(> .pane-body > .pane-tab-body.has-
 }
 .launcher.look-image .launcher-head h2,
 .launcher.look-image .launcher-group h3,
-.launcher.look-image .launcher-open-wrap,
 .launcher.look-image .launcher-arrange-bar span,
 .launcher.look-image .launcher-empty {
   color: #f4f4f5;
@@ -4677,11 +4676,12 @@ html.touch-ui .remote-pane.maximized-pane:has(> .pane-body > .pane-tab-body.has-
   gap: 10px;
   padding: 18px 24px 10px;
 }
-.launcher-head h2 { margin: 0 auto 0 0; font-size: 18px; font-weight: 600; color: var(--woofson-text-main); }
-.launcher-search { width: 260px; max-width: 100%; }
-.launcher-open-wrap { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.launcher-open-wrap[hidden] { display: none; }
-.launcher-open-wrap select { width: auto; }
+.launcher-head h2 { margin: 0 auto 0 0; font-size: 18px; font-weight: 600; color: var(--woofson-text-main); min-width: 0; overflow-wrap: anywhere; }
+/* Top bar: a search field that slides open, and ghost buttons. */
+.launcher-search-wrap { width: 0; overflow: hidden; opacity: 0; transition: width 0.2s ease, opacity 0.2s ease; }
+.launcher-search-wrap.open { width: 240px; opacity: 1; overflow: visible; }
+.launcher-search { width: 100%; height: 32px; }
+.launcher-tools { display: inline-flex; align-items: center; gap: 4px; }
 .launcher-arrange-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 1px dashed var(--woofson-accent); border-radius: var(--radius-md, 6px); }
 .launcher-arrange-bar[hidden] { display: none; }
 .launcher-arrange-bar span { margin-right: auto; }
@@ -4752,9 +4752,10 @@ html.touch-ui .remote-pane.maximized-pane:has(> .pane-body > .pane-tab-body.has-
 #btn-header-home.active { color: var(--woofson-accent); border-color: var(--woofson-accent); }
 @media (pointer: coarse) { .ltile-pin { opacity: 1; } }
 @media (max-width: 599.98px) {
-  .launcher-head { padding: 12px 12px 6px; }
-  .launcher-head h2 { width: 100%; }
-  .launcher-search { width: 100%; }
+  .launcher-head { padding: 12px 12px 6px; gap: 6px; }
+  .launcher-head h2 { flex: 1 1 auto; font-size: 16px; }
+  .launcher-search-wrap { order: 5; }
+  .launcher-search-wrap.open { width: 100%; flex-basis: 100%; }
   .launcher-body { padding: 0 12px 16px; }
   .launcher-grid { gap: 8px; }
   .launcher { --ltile-min: 118px; --ltile-icon: 46px; --ltile-pad: 16px 6px 10px; }
@@ -4977,3 +4978,52 @@ html.touch-ui .remote-pane.maximized-pane:has(> .pane-body > .pane-tab-body.has-
 }
 .about-build a { color: var(--woofson-accent, #f59e0b); text-decoration: none; }
 .about-build a:hover { text-decoration: underline; }
+
+/* Ghost buttons: no background or border until hovered, then a soft glow in the accent colour. */
+.ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--woofson-text-muted);
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, box-shadow 0.2s, background 0.15s;
+}
+.ghost-btn[hidden] { display: none; }
+.ghost-btn:hover,
+.ghost-btn:focus-visible {
+  outline: none;
+  color: var(--woofson-accent);
+  border-color: color-mix(in srgb, var(--woofson-accent) 40%, transparent);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--woofson-accent) 40%, transparent), inset 0 0 8px color-mix(in srgb, var(--woofson-accent) 14%, transparent);
+}
+.ghost-btn.on { color: var(--woofson-accent); background: color-mix(in srgb, var(--woofson-accent) 13%, transparent); }
+.ghost-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--woofson-border) 70%, transparent); }
+.ghost-seg[hidden] { display: none; }
+.ghost-seg .ghost-btn { width: 28px; height: 28px; border-radius: 7px; }
+.launcher.look-image .ghost-btn { color: #e4e4e7; }
+.launcher.look-image .ghost-btn.on, .launcher.look-image .ghost-btn:hover { color: var(--woofson-accent); }
+.launcher.look-image .ghost-seg { border-color: rgba(255, 255, 255, 0.2); }
+.launcher-head h2.empty { visibility: hidden; }
+@media (pointer: coarse) { .ghost-btn { width: 38px; height: 38px; } .ghost-seg .ghost-btn { width: 34px; height: 34px; } }
+.btn-ghost { background: transparent; border-color: transparent; color: var(--woofson-text-muted); }
+.btn-ghost:hover, .btn-ghost:focus-visible { color: var(--woofson-accent); border-color: color-mix(in srgb, var(--woofson-accent) 40%, transparent); box-shadow: 0 0 12px color-mix(in srgb, var(--woofson-accent) 35%, transparent); }
+
+/* Customise Home dialog: one size; the middle scrolls. */
+.home-customize-box {
+  width: 520px;
+  height: min(640px, calc(100vh - 32px));
+  height: min(640px, calc(100dvh - 32px));
+}
+.home-customize-box .hc-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; gap: 4px; }
+.home-customize-box .hc-tabs { flex-shrink: 0; margin: 0; padding: 8px 16px 0; position: static; }
+.hc-greeting-note { margin: 4px 0 10px; line-height: 1.5; }
+.hc-greeting-note code { font-size: 11px; }
+
+/* The Home page takes the keyboard focus (typing starts a search) without showing a focus outline. */
+.launcher:focus, .launcher:focus-visible { outline: none; }

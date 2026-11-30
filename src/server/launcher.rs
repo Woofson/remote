@@ -14,6 +14,8 @@ const MAX_IDS: usize = 5000;
 /// Largest background upload. The browser shrinks pictures first, so this is generous.
 pub const MAX_BACKGROUND: usize = 6 * 1024 * 1024;
 const MAX_URL: usize = 2048;
+/// Longest greeting on the Home page.
+const MAX_GREETING: usize = 80;
 /// Uploads not (yet) used anywhere are kept this long, so a picture chosen while arranging
 /// survives until Save.
 const UNUSED_GRACE: std::time::Duration = std::time::Duration::from_secs(3600);
@@ -56,6 +58,11 @@ pub fn clean_look(v: Option<&Value>) -> Value {
     }
     if let Some(size) = pick("size", &["small", "normal", "large"]) {
         out.insert("size".into(), json!(size));
+    }
+    // Greeting above the tiles: plain text, one line; "" means no greeting.
+    if let Some(greeting) = v.get("greeting").and_then(|x| x.as_str()) {
+        let clean: String = greeting.chars().filter(|c| !c.is_control()).take(MAX_GREETING).collect();
+        out.insert("greeting".into(), json!(clean.trim()));
     }
     if out.is_empty() { Value::Null } else { Value::Object(out) }
 }
@@ -195,5 +202,9 @@ mod tests {
         let ok = json!({ "bg": "glow", "image": "https://example.com/p.jpg?w=1&h=2" });
         assert_eq!(clean_look(Some(&ok)), ok);
         assert_eq!(clean_look(None), Value::Null);
+        let g = json!({ "greeting": "  Hi {name}\n<b>x</b>  " });
+        assert_eq!(clean_look(Some(&g)), json!({ "greeting": "Hi {name}<b>x</b>" }));
+        assert_eq!(clean_look(Some(&json!({ "greeting": "" }))), json!({ "greeting": "" }));
+        assert_eq!(clean_look(Some(&json!({ "greeting": "x".repeat(200) })))["greeting"].as_str().unwrap().len(), MAX_GREETING);
     }
 }

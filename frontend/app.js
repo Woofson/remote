@@ -8712,7 +8712,8 @@ function showLauncher() {
   document.getElementById('btn-header-home')?.classList.add('active');
   renderLauncher();
   refreshVmStates();
-  if (!isTouchDevice()) setTimeout(() => document.getElementById('launcher-search')?.focus(), 0);
+  // Keys go to the Home page, so typing starts a search.
+  if (!isTouchDevice()) setTimeout(() => { el.tabIndex = -1; el.focus({ preventScroll: true }); }, 0);
 }
 
 function hideLauncher() {
@@ -8835,6 +8836,7 @@ const LAUNCHER_LOOK_DEFAULT = { bg: 'plain', align: 'left', size: 'normal' };
 
 /** The look in use: while arranging the draft; otherwise the user's own, else the admins'. */
 function launcherLook() {
+  if (homeCustomizePreview) return { ...LAUNCHER_LOOK_DEFAULT, ...homeCustomizePreview };
   if (launcherDraft && launcherDraft.look) return { ...LAUNCHER_LOOK_DEFAULT, ...launcherDraft.look };
   const custom = launcherCustom();
   const look = (custom && custom.look) || (state.launcher && state.launcher.look) || {};
@@ -8882,69 +8884,80 @@ function applyLauncherLook() {
   }
 }
 
-/** The look dialog while arranging: changes show at once and are kept with Save. */
-function openLauncherLook() {
-  if (!launcherDraft) return;
-  document.getElementById('launcher-look')?.remove();
-  const look = launcherDraft.look;
-  const overlay = document.createElement('div');
-  overlay.id = 'launcher-look';
-  overlay.className = 'modal-overlay';
-  overlay.style.cssText = 'display:flex; z-index:1400;';
+const LAUNCHER_GREETING_DEFAULT = 'Welcome, {name}';
+
+/** The greeting above the tiles; {name} is the person's display name. Empty: no greeting. */
+function launcherGreeting(look = launcherLook()) {
+  const name = state.currentUser ? (state.currentUser.display_name || state.currentUser.username) : '';
+  const text = typeof look.greeting === 'string' ? look.greeting : LAUNCHER_GREETING_DEFAULT;
+  if (!name && text === LAUNCHER_GREETING_DEFAULT) return 'Home';
+  return text.replace(/\{name\}/g, name).trim();
+}
+
+/** Open or close the small search field in the Home page's top bar. */
+function setLauncherSearch(open) {
+  const wrap = document.getElementById('launcher-search-wrap');
+  const input = document.getElementById('launcher-search');
+  if (!wrap || !input) return;
+  wrap.classList.toggle('open', open);
+  input.tabIndex = open ? 0 : -1;
+  document.getElementById('launcher-search-btn')?.setAttribute('aria-expanded', String(open));
+  if (open) input.focus();
+}
+
+// While the Customise dialog is open, the Home page shows its choices at once.
+let homeCustomizePreview = null;
+
+/** The background, alignment and tile size choices, wired to a look object. */
+function lookControlsHtml() {
   const choice = (key, value, label) => `<button type="button" class="btn btn-secondary btn-sm" data-look="${key}" data-value="${value}">${label}</button>`;
-  overlay.innerHTML = `
-    <div class="modal-box ui-dialog-box" role="dialog" aria-modal="true" aria-label="Home page look">
-      <div class="ui-dialog-header"><span class="modal-title">Look of the Home page</span></div>
-      <div class="ui-dialog-body">
-        <p class="ui-dialog-message">${launcherArrange === 'user' ? 'Only on your own Home page.' : 'For everyone who has not chosen their own.'} Kept when you press Save.</p>
-        <label class="look-label">Background</label>
-        <div class="look-row">${choice('bg', 'plain', 'Plain')}${choice('bg', 'glow', 'Glow')}${choice('bg', 'image', 'Picture')}</div>
-        <div id="look-image-box">
-          <div class="look-row">
-            <button type="button" class="btn btn-secondary btn-sm" id="look-upload">Upload picture…</button>
-            <input type="file" id="look-file" accept="image/png,image/jpeg,image/webp" hidden />
-            <input type="url" id="look-url" class="form-input" placeholder="or a picture address: https://…" style="flex:1; min-width:180px;" />
-          </div>
-          <div class="look-preview" id="look-preview"></div>
-          <div class="text-sm text-muted" id="look-image-note" style="margin-top:4px;"></div>
-        </div>
-        <label class="look-label">Tile alignment</label>
-        <div class="look-row">${choice('align', 'left', 'Left')}${choice('align', 'center', 'Centre')}${choice('align', 'right', 'Right')}</div>
-        <label class="look-label">Tile size</label>
-        <div class="look-row">${choice('size', 'small', 'Small')}${choice('size', 'normal', 'Normal')}${choice('size', 'large', 'Large')}</div>
+  return `
+    <label class="look-label">Background</label>
+    <div class="look-row">${choice('bg', 'plain', 'Plain')}${choice('bg', 'glow', 'Glow')}${choice('bg', 'image', 'Picture')}</div>
+    <div class="look-image-box">
+      <div class="look-row">
+        <button type="button" class="btn btn-secondary btn-sm" data-look-upload>Upload picture…</button>
+        <input type="file" data-look-file accept="image/png,image/jpeg,image/webp" hidden />
+        <input type="url" data-look-url class="form-input" placeholder="or a picture address: https://…" style="flex:1; min-width:180px;" />
       </div>
-      <div class="ui-dialog-footer">
-        <button type="button" class="btn btn-accent" id="look-done">Done</button>
-      </div>
-    </div>`;
-  document.body.appendChild(overlay);
-  const urlInput = overlay.querySelector('#look-url');
-  urlInput.value = look.image && !String(look.image).startsWith('upload:') ? look.image : '';
+      <div class="look-preview" data-look-preview></div>
+      <div class="text-sm text-muted" data-look-note style="margin-top:4px;"></div>
+    </div>
+    <label class="look-label">Tile alignment</label>
+    <div class="look-row">${choice('align', 'left', 'Left')}${choice('align', 'center', 'Centre')}${choice('align', 'right', 'Right')}</div>
+    <label class="look-label">Tile size</label>
+    <div class="look-row">${choice('size', 'small', 'Small')}${choice('size', 'normal', 'Normal')}${choice('size', 'large', 'Large')}</div>`;
+}
+
+function wireLookControls(box, getLook, onChange) {
+  const q = (sel) => box.querySelector(sel);
   const refresh = () => {
+    const look = getLook();
     const cur = { ...LAUNCHER_LOOK_DEFAULT, ...look };
-    overlay.querySelectorAll('[data-look]').forEach((b) => b.classList.toggle('on', cur[b.dataset.look] === b.dataset.value));
-    overlay.querySelector('#look-image-box').hidden = cur.bg !== 'image';
+    box.querySelectorAll('[data-look]').forEach((b) => b.classList.toggle('on', cur[b.dataset.look] === b.dataset.value));
+    q('.look-image-box').hidden = cur.bg !== 'image';
     const url = launcherImageUrl(look.image);
-    overlay.querySelector('#look-preview').style.backgroundImage = url ? `url("${url}")` : '';
-    overlay.querySelector('#look-image-note').textContent = !look.image
+    q('[data-look-preview]').style.backgroundImage = url ? `url("${url}")` : '';
+    q('[data-look-url]').value = look.image && !String(look.image).startsWith('upload:') ? look.image : '';
+    q('[data-look-note]').textContent = !look.image
       ? 'Upload a picture or paste an address.'
       : launcherBgFailed === url ? 'This picture could not be loaded; the plain background is shown.' : '';
-    applyLauncherLook();
   };
-  const touch = () => { launcherDraft.lookTouched = true; refresh(); };
-  overlay.querySelectorAll('[data-look]').forEach((b) => {
-    b.onclick = () => { look[b.dataset.look] = b.dataset.value; touch(); };
+  box.querySelectorAll('[data-look]').forEach((b) => {
+    b.onclick = () => { getLook()[b.dataset.look] = b.dataset.value; onChange(); refresh(); };
   });
-  urlInput.addEventListener('change', () => {
-    const v = urlInput.value.trim();
-    if (!v) { delete look.image; touch(); return; }
+  q('[data-look-url]').addEventListener('change', (e) => {
+    const look = getLook();
+    const v = e.target.value.trim();
+    if (!v) { delete look.image; onChange(); refresh(); return; }
     if (!launcherImageUrl(v)) { showToast('Use a picture address starting with https:// (without spaces or quotes)', 'warning'); return; }
     look.image = v;
     look.bg = 'image';
-    touch();
+    onChange();
+    refresh();
   });
-  overlay.querySelector('#look-upload').onclick = () => overlay.querySelector('#look-file').click();
-  overlay.querySelector('#look-file').onchange = async (e) => {
+  q('[data-look-upload]').onclick = () => q('[data-look-file]').click();
+  q('[data-look-file]').onchange = async (e) => {
     const file = e.target.files && e.target.files[0];
     e.target.value = '';
     if (!file) return;
@@ -8954,18 +8967,130 @@ function openLauncherLook() {
       form.append('file', blob, 'image');
       const res = await apiFetch('api/home-backgrounds', { method: 'POST', body: form });
       if (!res.ok) { showToast(await readError(res, 'Could not upload the picture'), 'danger'); return; }
+      const look = getLook();
       look.image = (await res.json()).image;
       look.bg = 'image';
-      urlInput.value = '';
-      touch();
+      onChange();
+      refresh();
     } catch (err) {
       showToast(String(err.message || err), 'danger');
     }
   };
-  const close = () => overlay.remove();
-  overlay.querySelector('#look-done').onclick = close;
+  return refresh;
+}
+
+/** One dialog for the Home page: greeting, look, and arranging the tiles (own page and, for admins, everyone's). */
+function openHomeCustomize() {
+  if (launcherArrange) return;
+  document.getElementById('home-customize')?.remove();
+  const admin = state.currentUser?.role === 'admin';
+  const own = mayCustomizeHome();
+  if (!admin && !own) return;
+  const adminLook = () => ({ ...((state.launcher && state.launcher.look) || {}) });
+  const drafts = {
+    user: { look: { ...((launcherCustom() || {}).look || adminLook()) }, touched: false },
+    admin: { look: adminLook(), touched: false },
+  };
+  let tab = own ? 'user' : 'admin';
+  const overlay = document.createElement('div');
+  overlay.id = 'home-customize';
+  overlay.className = 'modal-overlay';
+  overlay.style.cssText = 'display:flex; z-index:1400;';
+  overlay.innerHTML = `
+    <div class="modal-box ui-dialog-box home-customize-box" role="dialog" aria-modal="true" aria-labelledby="home-customize-title">
+      <div class="ui-dialog-header">
+        <span class="modal-title" id="home-customize-title">Customise Home</span>
+        <button type="button" class="ui-dialog-close" title="Close" data-hc-cancel>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      ${own && admin ? `<div class="conn-tabs hc-tabs" role="tablist">
+        <button type="button" class="conn-tab" data-hc-tab="user" role="tab">My Home</button>
+        <button type="button" class="conn-tab" data-hc-tab="admin" role="tab">Everyone</button>
+      </div>` : ''}
+      <div class="ui-dialog-body hc-body">
+        <p class="ui-dialog-message" data-hc-who></p>
+        <label class="look-label" for="hc-greeting">Greeting</label>
+        <input type="text" id="hc-greeting" class="form-input" maxlength="80" placeholder="No greeting" autocomplete="off" />
+        <div class="text-sm text-muted hc-greeting-note"><code>{name}</code> becomes the person's name. Leave empty for no greeting. <span data-hc-shows></span></div>
+        <div data-hc-look>${lookControlsHtml()}</div>
+        <label class="look-label">Tiles</label>
+        <div class="look-row">
+          <button type="button" class="btn btn-secondary btn-sm" data-hc-arrange title="Order, hide, and (on your own Home page) titles and icons, on the page itself">Arrange tiles…</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-hc-reset hidden title="Go back to the Home page your administrator set up">Reset to default</button>
+        </div>
+      </div>
+      <div class="ui-dialog-footer">
+        <button type="button" class="btn btn-secondary" data-hc-cancel>Cancel</button>
+        <button type="button" class="btn btn-accent" data-hc-save>Save</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const q = (sel) => overlay.querySelector(sel);
+  const greeting = q('#hc-greeting');
+  const preview = () => {
+    homeCustomizePreview = drafts[tab].look;
+    renderLauncher();
+    const shows = launcherGreeting({ ...LAUNCHER_LOOK_DEFAULT, ...drafts[tab].look });
+    q('[data-hc-shows]').textContent = shows ? `Shows as: ${shows}` : 'No greeting is shown.';
+  };
+  const changed = () => { drafts[tab].touched = true; preview(); };
+  const refreshLook = wireLookControls(q('[data-hc-look]'), () => drafts[tab].look, changed);
+  const showTab = () => {
+    overlay.querySelectorAll('[data-hc-tab]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.hcTab === tab);
+      b.setAttribute('aria-selected', String(b.dataset.hcTab === tab));
+    });
+    q('[data-hc-who]').textContent = tab === 'user'
+      ? 'Your own Home page. Only you see these changes.'
+      : 'The Home page for everyone who has not changed their own.';
+    const look = drafts[tab].look;
+    greeting.value = typeof look.greeting === 'string' ? look.greeting : LAUNCHER_GREETING_DEFAULT;
+    q('[data-hc-reset]').style.display = tab === 'user' && launcherCustom() ? '' : 'none';
+    refreshLook();
+    preview();
+  };
+  greeting.addEventListener('input', () => { drafts[tab].look.greeting = greeting.value.slice(0, 80); changed(); });
+  overlay.querySelectorAll('[data-hc-tab]').forEach((b) => { b.onclick = () => { tab = b.dataset.hcTab; showTab(); }; });
+  const close = () => {
+    homeCustomizePreview = null;
+    overlay.remove();
+    renderLauncher();
+  };
+  overlay.querySelectorAll('[data-hc-cancel]').forEach((b) => { b.onclick = close; });
   overlay.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
-  refresh();
+  q('[data-hc-arrange]').onclick = () => {
+    const d = drafts[tab];
+    close();
+    startLauncherArrange(tab, d.touched ? d.look : null);
+  };
+  q('[data-hc-reset]').onclick = async () => {
+    close();
+    await resetLauncherCustom();
+  };
+  q('[data-hc-save]').onclick = async () => {
+    const save = q('[data-hc-save]');
+    save.disabled = true;
+    let ok = true;
+    if (drafts.admin.touched) {
+      const body = { order: (state.launcher && state.launcher.order) || [], hidden: (state.launcher && state.launcher.hidden) || [], look: drafts.admin.look };
+      const res = await apiFetch('api/admin/launcher', { method: 'PUT', body: JSON.stringify(body) });
+      if (res.ok) state.launcher = await res.json();
+      else { ok = false; showToast(await readError(res, 'Could not save the Home page'), 'danger'); }
+    }
+    if (ok && drafts.user.touched) {
+      const custom = { ...(launcherCustom() || {}), look: drafts.user.look };
+      const res = await apiFetch('api/me/preferences', { method: 'PUT', body: JSON.stringify({ launcher_custom: custom }) });
+      if (res.ok) state.userPrefs = await res.json();
+      else { ok = false; showToast(await readError(res, 'Could not save your Home page'), 'danger'); }
+    }
+    save.disabled = false;
+    if (!ok) return;
+    if (drafts.admin.touched || drafts.user.touched) showToast(drafts.admin.touched && !drafts.user.touched ? 'Home page saved for everyone' : 'Home page saved', 'success');
+    close();
+  };
+  showTab();
+  setTimeout(() => greeting.focus(), 0);
 }
 
 function renderLauncher() {
@@ -8973,18 +9098,22 @@ function renderLauncher() {
   if (!body) return;
   applyLauncherLook();
   const admin = state.currentUser?.role === 'admin';
-  document.getElementById('launcher-arrange-btn').hidden = !admin || !!launcherArrange;
-  document.getElementById('launcher-customize-btn').hidden = !mayCustomizeHome() || !!launcherArrange;
+  document.getElementById('launcher-customize-btn').hidden = !(admin || mayCustomizeHome()) || !!launcherArrange;
   document.getElementById('launcher-arrange-bar').hidden = !launcherArrange;
   document.getElementById('launcher-reset-btn').hidden = launcherArrange !== 'user';
   document.getElementById('launcher-arrange-text').textContent = launcherArrange === 'user'
-    ? 'Your own Home page: drag tiles or use ‹ › to change the order, Hide what you do not use, Edit to change a title or icon, Look… for the background and tiles. Only you see this.'
-    : 'For everyone: drag tiles or use ‹ › to change the order; Hide removes a tile from everyone\'s Home page. Look… sets the background and tiles. People who arranged their own Home page keep their order and look.';
-  const openSel = document.getElementById('launcher-open');
-  openSel.value = state.userPrefs?.launcher_open === 'window' && floatsAllowed() ? 'window' : 'workspace';
-  openSel.closest('.launcher-open-wrap').hidden = !floatsAllowed();
-  const name = state.currentUser ? (state.currentUser.display_name || state.currentUser.username) : '';
-  document.getElementById('launcher-title').textContent = name ? `Welcome, ${name}` : 'Home';
+    ? 'Your own Home page: drag tiles or use ‹ › to change the order, Hide what you do not use, Edit to change a title or icon. Only you see this.'
+    : 'For everyone: drag tiles or use ‹ › to change the order; Hide removes a tile from everyone\'s Home page. People who arranged their own Home page keep their order.';
+  const openIn = state.userPrefs?.launcher_open === 'window' && floatsAllowed() ? 'window' : 'workspace';
+  const seg = document.getElementById('launcher-open-seg');
+  seg.hidden = !floatsAllowed();
+  seg.querySelectorAll('[data-launcher-open]').forEach((b) => {
+    b.classList.toggle('on', b.dataset.launcherOpen === openIn);
+    b.setAttribute('aria-pressed', String(b.dataset.launcherOpen === openIn));
+  });
+  const title = document.getElementById('launcher-title');
+  title.textContent = launcherGreeting();
+  title.classList.toggle('empty', !title.textContent);
 
   const hidden = launcherHidden();
   const q = launcherQuery.trim().toLowerCase();
@@ -9022,19 +9151,49 @@ function setupLauncher() {
   const el = document.getElementById('launcher');
   if (!el || el.dataset.ready) return;
   el.dataset.ready = '1';
-  document.getElementById('launcher-search').addEventListener('input', (e) => {
+  const search = document.getElementById('launcher-search');
+  search.addEventListener('input', (e) => {
     launcherQuery = e.target.value;
     renderLauncher();
   });
-  document.getElementById('launcher-search').addEventListener('keydown', (e) => {
+  search.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       const first = el.querySelector('[data-launch]');
       if (first) launchFromHome(first.dataset.launch);
-    } else if (e.key === 'Escape' && workspaceBusy()) {
-      hideLauncher();
+    } else if (e.key === 'Escape') {
+      e.stopPropagation();
+      if (search.value) {
+        search.value = '';
+        launcherQuery = '';
+        renderLauncher();
+      }
+      setLauncherSearch(false);
     }
   });
-  document.getElementById('launcher-open').addEventListener('change', (e) => saveLauncherPrefs({ launcher_open: e.target.value }));
+  search.addEventListener('blur', () => { if (!search.value) setLauncherSearch(false); });
+  document.getElementById('launcher-search-btn').addEventListener('click', () => {
+    const open = document.getElementById('launcher-search-wrap').classList.contains('open');
+    setLauncherSearch(!open || !!search.value);
+  });
+  document.getElementById('launcher-open-seg').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-launcher-open]');
+    if (!b) return;
+    saveLauncherPrefs({ launcher_open: b.dataset.launcherOpen });
+    renderLauncher();
+  });
+  // Typing on the Home page starts a search; Esc goes back to the workspace when something is open.
+  document.addEventListener('keydown', (e) => {
+    if (!launcherVisible() || launcherArrange) return;
+    if (document.querySelector('.modal-overlay[style*="flex"], .modal-overlay.active, #home-customize')) return;
+    const t = e.target;
+    if (t !== document.body && !el.contains(t)) return;
+    if (t.matches && t.matches('input, textarea, select, [contenteditable="true"]')) return;
+    if (e.key === 'Escape' && workspaceBusy()) {
+      hideLauncher();
+      return;
+    }
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key !== ' ') setLauncherSearch(true);
+  });
   el.addEventListener('click', (e) => {
     const t = e.target.closest('[data-launch],[data-launcher-pin],[data-launcher-power],[data-launcher-move],[data-launcher-hide],[data-launcher-edit]');
     if (!t) return;
@@ -9083,9 +9242,10 @@ function setupLauncher() {
 }
 
 /** mode: 'admin' arranges for everyone, 'user' the user's own Home page. */
-function startLauncherArrange(mode = 'admin') {
+function startLauncherArrange(mode = 'admin', look = null) {
   launcherQuery = '';
   document.getElementById('launcher-search').value = '';
+  setLauncherSearch(false);
   launcherArrange = mode;
   const custom = mode === 'user' ? launcherCustom() || {} : {};
   launcherDraft = {
@@ -9093,8 +9253,8 @@ function startLauncherArrange(mode = 'admin') {
     hidden: mode === 'admin' ? new Set((state.launcher && state.launcher.hidden) || []) : null,
     names: { ...(custom.names || {}) },
     icons: { ...(custom.icons || {}) },
-    look: { ...((mode === 'user' && custom.look) || (state.launcher && state.launcher.look) || {}) },
-    lookTouched: false,
+    look: { ...(look || (mode === 'user' && custom.look) || (state.launcher && state.launcher.look) || {}) },
+    lookTouched: !!look,
   };
   if (mode === 'user') {
     launcherDraft.hidden = null;
@@ -9177,7 +9337,6 @@ async function resetLauncherCustom() {
 function cancelLauncherArrange() {
   launcherArrange = false;
   launcherDraft = null;
-  document.getElementById('launcher-look')?.remove();
   renderLauncher();
 }
 
