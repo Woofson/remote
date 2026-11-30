@@ -520,6 +520,7 @@ pub async fn start_before_connect(
             return false;
         }
         forget_states(&server.id);
+        note_started(link);
         audit(format!("{} (on connect): VM {} ({}) on {}", if resume { "resume" } else { "start" }, vm.vmid, vm.name, server.name));
     }
     let _ = socket
@@ -539,6 +540,141 @@ pub async fn start_before_connect(
         .send(say(json!({ "type": "error", "message": format!("{} did not start within {} seconds", name, wait_secs) })))
         .await;
     false
+}
+
+// ---------------------------------------------------------------- idle policy (step 4)
+
+/// What happens to a linked VM when nobody has used it through Remote for a while.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum IdleAction {
+    Shutdown,
+    Pause,
+}
+
+pub const DEFAULT_IDLE_MINUTES: u64 = 30;
+/// A shutdown the guest ignores is asked again this often, at most this many times.
+const IDLE_RETRY: Duration = Duration::from_secs(600);
+const IDLE_TRIES: u32 = 3;
+
+/// `vm.idle` ("shutdown" / "pause"; anything else = leave it running) after `vm.idle_minutes`.
+pub fn idle_policy(settings_json: &str) -> Option<(VmLink, IdleAction, u64)> {
+    let link = vm_link(settings_json)?;
+    let v: Value = serde_json::from_str(settings_json).ok()?;
+    let vm = v.get("vm")?;
+    let action = match vm.get("idle").and_then(|a| a.as_str()) {
+        Some("shutdown") => IdleAction::Shutdown,
+        Some("pause") => IdleAction::Pause,
+        _ => return None,
+    };
+    let minutes = vm.get("idle_minutes").and_then(|m| m.as_u64()).unwrap_or(DEFAULT_IDLE_MINUTES).clamp(5, 1440);
+    Some((link, action, minutes))
+}
+
+type VmKey = (String, u32);
+
+/// When Remote last switched a VM on (power button or connecting): the idle time counts from then.
+static STARTED: LazyLock<Mutex<HashMap<VmKey, Instant>>> = LazyLock::new(Default::default);
+
+fn note_started(link: &VmLink) {
+    STARTED.lock().insert((link.server.clone(), link.vmid), Instant::now());
+}
+
+struct Acted {
+    at: Instant,
+    tries: u32,
+    /// The idle period this was for (a new session or start begins a new one).
+    since: Instant,
+}
+
+static ACTED: LazyLock<Mutex<HashMap<VmKey, Acted>>> = LazyLock::new(Default::default);
+
+/// Check idle VMs once a minute.
+pub fn spawn_idle_watch(state: AppState) {
+    tokio::spawn(async move {
+        let boot = Instant::now();
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            idle_round(&state, boot).await;
+        }
+    });
+}
+
+async fn idle_round(state: &AppState, boot: Instant) {
+    struct Vm {
+        link: VmLink,
+        conns: Vec<(String, String)>,
+        policy: Option<(IdleAction, u64)>,
+    }
+    let Ok(rows) = state.db.list_vm_linked_connections() else { return };
+    let mut vms: HashMap<VmKey, Vm> = HashMap::new();
+    for (id, name, settings) in rows {
+        let Some(link) = vm_link(&settings) else { continue };
+        let entry = vms
+            .entry((link.server.clone(), link.vmid))
+            .or_insert_with(|| Vm { link: link.clone(), conns: Vec::new(), policy: None });
+        entry.conns.push((id, name));
+        // Several connections to one VM: the longest wait wins.
+        if let Some((_, action, minutes)) = idle_policy(&settings) {
+            if entry.policy.is_none_or(|(_, m)| minutes > m) {
+                entry.policy = Some((action, minutes));
+            }
+        }
+    }
+    for (key, vm) in vms {
+        let Some((action, minutes)) = vm.policy else { continue };
+        if vm.conns.iter().any(|(id, _)| state.active.count(id) > 0) {
+            ACTED.lock().remove(&key);
+            continue;
+        }
+        let mut since = boot;
+        for (id, _) in &vm.conns {
+            if let Some(t) = state.active.last_end(id) {
+                since = since.max(t);
+            }
+        }
+        if let Some(t) = STARTED.lock().get(&key) {
+            since = since.max(*t);
+        }
+        if since.elapsed() < Duration::from_secs(minutes * 60) {
+            continue;
+        }
+        let tries = match ACTED.lock().get(&key) {
+            Some(a) if a.since == since && (a.tries >= IDLE_TRIES || a.at.elapsed() < IDLE_RETRY) => continue,
+            Some(a) if a.since == since => a.tries,
+            _ => 0,
+        };
+        let Ok(Some(server)) = state.db.get_vm_server(&vm.link.server) else { continue };
+        let secret = state.config.read().server.jwt_secret.clone();
+        let Ok(pve) = Pve::for_server(&server, &secret) else { continue };
+        let found = match pve.list().await {
+            Ok(list) => list.into_iter().find(|v| v.vmid == vm.link.vmid),
+            Err(e) => {
+                tracing::warn!("Idle VMs: {}: {}", server.name, e.describe());
+                continue;
+            }
+        };
+        let Some(mut info) = found else { continue };
+        pve.refine_state(&mut info).await;
+        let (call, label) = match (info.state.as_str(), action) {
+            ("running", IdleAction::Shutdown) => ("shutdown", "shut down"),
+            ("running", IdleAction::Pause) => ("suspend", "pause"),
+            _ => {
+                // Already off or paused: nothing to do in this idle period.
+                ACTED.lock().insert(key, Acted { at: Instant::now(), tries: IDLE_TRIES, since });
+                continue;
+            }
+        };
+        let result = pve.power(&info, call).await;
+        forget_states(&server.id);
+        let (cid, cname) = &vm.conns[0];
+        let details = match &result {
+            Ok(()) => format!("{label} after {minutes} minutes without Remote sessions: VM {} ({}) on {}", info.vmid, info.name, server.name),
+            Err(e) => format!("could not {label} idle VM {} ({}) on {}: {}", info.vmid, info.name, server.name, e.describe()),
+        };
+        state.db.log_audit(None, "Remote", "VM_POWER", Some(cid), Some(cname), Some(&details), None);
+        ACTED.lock().insert(key, Acted { at: Instant::now(), tries: tries + 1, since });
+    }
 }
 
 // ---------------------------------------------------------------- power
@@ -599,6 +735,9 @@ pub async fn api_vm_power(
     };
     pve.power(&vm, call).await.map_err(fail)?;
     forget_states(&server.id);
+    if matches!(call, "start" | "resume") {
+        note_started(&link);
+    }
     state.db.log_audit(
         Some(&authz.user.id),
         &authz.user.username,
@@ -827,6 +966,12 @@ mod tests {
         assert_eq!((l.vmid, wait), (100, DEFAULT_START_WAIT), "on by default");
         assert!(start_on_connect(r#"{"vm":{"server":"s1","vmid":100,"start_on_connect":false}}"#).is_none());
         assert_eq!(start_on_connect(r#"{"vm":{"server":"s1","vmid":100,"wait":5}}"#).map(|x| x.1), Some(30));
+
+        let (_, a, m) = idle_policy(r#"{"vm":{"server":"s1","vmid":100,"idle":"pause"}}"#).unwrap();
+        assert_eq!((a, m), (IdleAction::Pause, DEFAULT_IDLE_MINUTES));
+        assert_eq!(idle_policy(r#"{"vm":{"server":"s1","vmid":100,"idle":"shutdown","idle_minutes":1}}"#).map(|p| p.2), Some(5));
+        assert!(idle_policy(r#"{"vm":{"server":"s1","vmid":100,"idle":"nothing"}}"#).is_none());
+        assert!(idle_policy(r#"{"vm":{"server":"s1","vmid":100}}"#).is_none(), "off unless chosen");
 
         let fp = fingerprint_text(b"hello");
         assert_eq!(parse_fingerprint(&fp).map(|b| b.len()), Some(32));

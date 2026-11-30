@@ -60,9 +60,10 @@ pub fn validate_pool(state: &AppState, settings_json: &str) -> Result<PoolSettin
     Ok(p)
 }
 
-/// Open Remote sessions per connection: the "how busy" of pool members.
+/// Open Remote sessions per connection: the "how busy" of pool members, and when the last
+/// session of a connection ended (idle virtual machines, #9).
 #[derive(Default)]
-pub struct ActiveSessions(Mutex<HashMap<String, usize>>);
+pub struct ActiveSessions(Mutex<HashMap<String, usize>>, Mutex<HashMap<String, std::time::Instant>>);
 
 pub struct ActiveGuard {
     owner: Arc<ActiveSessions>,
@@ -72,6 +73,11 @@ pub struct ActiveGuard {
 impl ActiveSessions {
     pub fn count(&self, id: &str) -> usize {
         self.0.lock().get(id).copied().unwrap_or(0)
+    }
+
+    /// When the last session of this connection ended (since Remote started).
+    pub fn last_end(&self, id: &str) -> Option<std::time::Instant> {
+        self.1.lock().get(id).copied()
     }
 
     /// Count a session until the returned guard is dropped (the session ends).
@@ -90,6 +96,8 @@ impl Drop for ActiveGuard {
                 map.remove(&self.id);
             }
         }
+        drop(map);
+        self.owner.1.lock().insert(self.id.clone(), std::time::Instant::now());
     }
 }
 
@@ -138,6 +146,10 @@ pub async fn choose_member(state: &AppState, pool: &ConnectionRecord, user_id: &
         .map(|(_, m)| m.clone());
     if let Some(m) = best {
         return Ok(PoolChoice::Member(m));
+    }
+    // A virtual machine member that starts on connect (#9): connecting starts it.
+    if let Some(m) = members.iter().find(|m| super::vms::start_on_connect(&m.settings_json).is_some()) {
+        return Ok(PoolChoice::Member(m.clone()));
     }
     for m in &members {
         if let Some(w) = crate::protocols::wol::WakeSettings::from_settings(&m.settings_json) {

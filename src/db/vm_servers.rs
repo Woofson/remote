@@ -84,6 +84,14 @@ impl Database {
         Ok(())
     }
 
+    /// Connections that may be linked to a VM: (id, name, settings_json).
+    pub fn list_vm_linked_connections(&self) -> SqlResult<Vec<(String, String, String)>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare("SELECT id, name, settings_json FROM connections WHERE settings_json LIKE '%\"vm\"%'")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.collect()
+    }
+
     pub fn delete_vm_server(&self, id: &str) -> SqlResult<bool> {
         Ok(self.conn.lock().execute("DELETE FROM vm_servers WHERE id = ?1", params![id])? > 0)
     }

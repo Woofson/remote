@@ -1,6 +1,6 @@
 # Virtual machines on Proxmox
 
-Remote can show whether the virtual machine behind a connection is running, start it when someone connects, and lets admins (and users they allow) start, shut down, reboot or force stop it from the connections list. Every power action is written to the activity log.
+Remote can show whether the virtual machine behind a connection is running, start it when someone connects, shut it down or pause it when nobody uses it, and lets admins (and users they allow) start, shut down, reboot or force stop it from the connections list. Every power action is written to the activity log.
 
 ## 1. Make an API token in Proxmox
 
@@ -55,5 +55,19 @@ In the connection editor's **Access** tab, tick **Power** on a user's or group's
 With **Start it when someone connects** ticked (the default), connecting to a machine that is off starts it first, and a paused machine is resumed. The session shows "Starting…" and connects as soon as the machine answers, waiting up to the time you set (180 seconds unless you choose otherwise). Anyone who may use the connection can start the machine this way; the start is written to the activity log under their name. If Proxmox cannot be reached, Remote simply tries to connect.
 
 A connection linked to a virtual machine uses this instead of Wake-on-LAN.
+
+### When nobody uses the machine
+
+**When nobody has used it** chooses what happens after a set time (30 minutes unless you choose otherwise) without any open Remote session on the connection:
+
+- **Leave it running** (the default).
+- **Shut it down**: asks the guest to shut down. If the guest ignores it, Remote asks again every 10 minutes, at most three times.
+- **Pause it**: freezes the machine. It keeps its memory on the Proxmox host and continues exactly where it left off when someone connects again.
+
+The time counts from the end of the last Remote session, or from when the machine was started through Remote, and from Remote's own start after a restart. A session that stays open counts as in use, even when nobody is typing. Use outside Remote (for example a direct remote desktop connection) is not seen. Every action is in the activity log under "Remote". When several connections lead to the same machine, it is only shut down or paused when none of them has a session, after the longest of their times.
+
+### Pools
+
+A pool (several equivalent machines behind one entry) can contain virtual machines. When none of its machines answers, connecting starts a virtual machine member that has **Start it when someone connects** ticked, before trying Wake-on-LAN. With **Shut it down** or **Pause it** on the members, a pool grows and shrinks with use.
 
 Removing a Proxmox server keeps the connections working; they just no longer show the power state.

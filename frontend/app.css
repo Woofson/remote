@@ -4308,6 +4308,7 @@ html.touch-ui .remote-pane.maximized-pane:has(> .pane-body > .pane-tab-body.has-
 .wol-wait span { white-space: nowrap; }
 
 /* Virtual machines (#9) */
+.vm-idle-select { width: auto; flex: 1; min-width: 150px; max-width: 220px; }
 .vm-grid { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }
 @media (max-width: 599.98px) { .vm-grid { grid-template-columns: 1fr; } }
 .vm-state {

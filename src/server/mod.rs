@@ -43,6 +43,11 @@ mod security;
 mod share;
 mod vms;
 
+/// Background jobs of the server (idle virtual machines, #9).
+pub fn spawn_background(state: &AppState) {
+    vms::spawn_idle_watch(state.clone());
+}
+
 pub use proxy::strip_base_path;
 use proxy::ClientIp;
 

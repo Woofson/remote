@@ -1075,7 +1075,16 @@
                 <label class="pw-check"><input type="checkbox" id="conn-vm-start" checked /> <span>Start it when someone connects</span></label>
                 <span class="wol-wait"><span class="text-sm text-muted">wait up to</span><input type="number" id="conn-vm-wait" class="form-input" min="30" max="900" placeholder="180" /><span class="text-sm text-muted">seconds</span></span>
               </div>
-              <p class="pw-hint" id="conn-vm-hint">Link this connection to the virtual machine it reaches: the connections list then shows whether it is running, and admins can start and stop it there. When the machine is off or paused, connecting starts it first and waits until it answers. Add Proxmox servers in Admin &gt; Virtual machines.</p>
+              <div class="wol-row" id="conn-vm-idle-row">
+                <label for="conn-vm-idle" class="text-sm">When nobody has used it</label>
+                <select id="conn-vm-idle" class="form-input vm-idle-select">
+                  <option value="nothing">Leave it running</option>
+                  <option value="shutdown">Shut it down</option>
+                  <option value="pause">Pause it</option>
+                </select>
+                <span class="wol-wait"><span class="text-sm text-muted">for</span><input type="number" id="conn-vm-idle-minutes" class="form-input" min="5" max="1440" placeholder="30" /><span class="text-sm text-muted">minutes</span></span>
+              </div>
+              <p class="pw-hint" id="conn-vm-hint">Link this connection to the virtual machine it reaches: the connections list then shows whether it is running, and admins can start and stop it there. When the machine is off or paused, connecting starts it first and waits until it answers. "When nobody has used it" counts from the last Remote session; a paused machine keeps its memory and continues where it left off. Add Proxmox servers in Admin &gt; Virtual machines.</p>
             </div>
 
             <!-- Test connection -->

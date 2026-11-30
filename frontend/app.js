@@ -8617,6 +8617,8 @@ async function prepareVmFields(vm) {
   state.vmEditOriginal = vm;
   document.getElementById('conn-vm-start').checked = !vm || vm.start_on_connect !== false;
   document.getElementById('conn-vm-wait').value = vm && vm.wait ? vm.wait : '';
+  document.getElementById('conn-vm-idle').value = vm && ['shutdown', 'pause'].includes(vm.idle) ? vm.idle : 'nothing';
+  document.getElementById('conn-vm-idle-minutes').value = vm && vm.idle_minutes ? vm.idle_minutes : '';
   serverSel.innerHTML = '<option value="">None</option>';
   vmSel.innerHTML = '';
   vmSel.disabled = true;
@@ -8634,6 +8636,7 @@ async function prepareVmFields(vm) {
 async function onVmServerChanged(keepVmid) {
   const serverId = document.getElementById('conn-vm-server').value;
   document.getElementById('conn-vm-start-row').style.display = serverId ? '' : 'none';
+  document.getElementById('conn-vm-idle-row').style.display = serverId ? '' : 'none';
   const vmSel = document.getElementById('conn-vm-id');
   vmSel.innerHTML = '';
   vmSel.disabled = true;
@@ -8666,7 +8669,16 @@ function vmFieldValue() {
   const vmid = parseInt(document.getElementById('conn-vm-id').value, 10);
   if (!server || !vmid) return null;
   const wait = parseInt(document.getElementById('conn-vm-wait').value, 10);
-  return { server, vmid, start_on_connect: document.getElementById('conn-vm-start').checked, ...(wait ? { wait: Math.min(900, Math.max(30, wait)) } : {}) };
+  const idle = document.getElementById('conn-vm-idle').value;
+  const idleMinutes = parseInt(document.getElementById('conn-vm-idle-minutes').value, 10);
+  return {
+    server,
+    vmid,
+    start_on_connect: document.getElementById('conn-vm-start').checked,
+    ...(wait ? { wait: Math.min(900, Math.max(30, wait)) } : {}),
+    idle: ['shutdown', 'pause'].includes(idle) ? idle : 'nothing',
+    ...(idleMinutes ? { idle_minutes: Math.min(1440, Math.max(5, idleMinutes)) } : {}),
+  };
 }
 
 // ---- Admin > Virtual machines (#9) ----

@@ -117,6 +117,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         });
     }
 
+    remoted::server::spawn_background(&app_state);
     let router = create_router(app_state);
 
     let listener = tokio::net::TcpListener::bind(&config.server.bind_address).await?;
