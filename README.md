@@ -1,7 +1,7 @@
 # <img src="assets/RemoteIcon-256.png" alt="Remote logo" height="40" style="vertical-align: -6px; margin-right: 8px;" /> Remote
 
 <div align="center">
-  <img src="assets/screenshots/workspace.webp" alt="Remote with two local shells side by side, one running tmux" width="800" />
+  <img src="assets/screenshots/workspace.webp" alt="Remote with a Windows desktop and a terminal side by side" width="800" />
   <p><em>Your remote desktops and terminals in one browser workspace — By Woofson</em></p>
   <p>
     <a href="https://github.com/Woofson/remote/releases/latest"><img src="https://img.shields.io/github/v/release/Woofson/remote?style=flat-square&color=f59e0b&label=version" alt="Version" /></a>
@@ -17,9 +17,11 @@ Remote is a web gateway for remote access. You open RDP and VNC desktops, SSH an
 
 It is a single Rust program with the web interface built in and an embedded SQLite database.
 
-| Connections directory | Themes |
+| Home page | Single apps |
 | :---: | :---: |
-| ![Connections directory with icons, tags and filters](assets/screenshots/connections.webp) | ![Theme picker in Settings](assets/screenshots/themes.webp) |
+| ![Home page with pinned, desktop, app and terminal tiles](assets/screenshots/home.webp) | ![A single Windows app (Notepad) without the desktop around it](assets/screenshots/single-app.webp) |
+| **Connections** | **Themes** |
+| ![Connections list with icons, tags and assignments](assets/screenshots/connections.webp) | ![Theme picker in Settings](assets/screenshots/themes.webp) |
 | **Two-factor setup** | **Admin security settings** |
 | ![Two-factor authentication setup with QR code](assets/screenshots/two-factor.webp) | ![Admin security page: 2FA requirements, login lifetime, idle timeout](assets/screenshots/security.webp) |
 
