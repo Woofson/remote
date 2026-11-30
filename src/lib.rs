@@ -120,7 +120,7 @@ mod tests {
         // Shared finance box via the group, plus a direct grant for Ben.
         let fin_box = test_conn("finance-box", false);
         db.save_connection(&fin_box).unwrap();
-        let connect = ConnectionUserPerms { can_connect: true, can_edit: false, can_clipboard: true, can_transfer: false };
+        let connect = ConnectionUserPerms { can_connect: true, can_edit: false, can_clipboard: true, can_transfer: false, can_power: false };
         db.replace_connection_permissions(&fin_box.id, &[(None, Some(finance.id.clone()), connect.clone())]).unwrap();
         let bens_box = test_conn("ben-box", false);
         db.save_connection(&bens_box).unwrap();
@@ -158,8 +158,8 @@ mod tests {
         let carol = test_user("carol", "operator");
         db.create_user(&carol).unwrap();
 
-        let deny = ConnectionUserPerms { can_connect: false, can_edit: false, can_clipboard: true, can_transfer: true };
-        let allow = ConnectionUserPerms { can_connect: true, can_edit: false, can_clipboard: false, can_transfer: false };
+        let deny = ConnectionUserPerms { can_connect: false, can_edit: false, can_clipboard: true, can_transfer: true, can_power: false };
+        let allow = ConnectionUserPerms { can_connect: true, can_edit: false, can_clipboard: false, can_transfer: false, can_power: false };
 
         // Private connection with an explicit "may not connect" grant.
         let denied = test_conn("denied", false);

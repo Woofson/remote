@@ -158,6 +158,9 @@ pub struct ConnectionUserPerms {
     pub can_edit: bool,
     pub can_clipboard: bool,
     pub can_transfer: bool,
+    /// May start and stop the linked virtual machine (#9).
+    #[serde(default)]
+    pub can_power: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -172,6 +175,8 @@ pub struct ConnectionPermission {
     pub can_edit: bool,
     pub can_clipboard: bool,
     pub can_transfer: bool,
+    #[serde(default)]
+    pub can_power: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -359,6 +364,8 @@ impl Database {
         let _ = conn.execute("ALTER TABLE groups ADD COLUMN record_sessions INTEGER NOT NULL DEFAULT 0;", []);
         // Directory sign-in (#34): a Remote group may follow a directory group.
         let _ = conn.execute("ALTER TABLE groups ADD COLUMN directory_group TEXT;", []);
+        // Virtual machines (#9): an assignment may allow starting and stopping the linked VM.
+        let _ = conn.execute("ALTER TABLE connection_permissions ADD COLUMN can_power INTEGER NOT NULL DEFAULT 0;", []);
         conn.execute_batch(recordings::SCHEMA)?;
         conn.execute_batch(login_states::SCHEMA)?;
         conn.execute_batch(trusted_devices::SCHEMA)?;
@@ -1026,6 +1033,7 @@ impl Database {
                     can_edit: true,
                     can_clipboard: can_clipboard_val,
                     can_transfer: can_transfer_val,
+                    can_power: true,
                 }
             } else if is_owner {
                 ConnectionUserPerms {
@@ -1033,11 +1041,13 @@ impl Database {
                     can_edit: true,
                     can_clipboard: can_clipboard_val,
                     can_transfer: can_transfer_val,
+                    // VM power is only what an admin grants (#9).
+                    can_power: false,
                 }
             } else {
                 // Check granular permissions if defined
                 let mut p_stmt = conn.prepare(
-                    "SELECT cp.can_connect, cp.can_edit, cp.can_clipboard, cp.can_transfer, cp.user_id, g.name
+                    "SELECT cp.can_connect, cp.can_edit, cp.can_clipboard, cp.can_transfer, cp.user_id, g.name, cp.can_power
                      FROM connection_permissions cp
                      LEFT JOIN user_groups ug ON ug.group_id = cp.group_id
                      LEFT JOIN groups g ON g.id = cp.group_id
@@ -1046,12 +1056,7 @@ impl Database {
                 let mut p_rows = p_stmt.query(params![id, user.id])?;
                 // Explicit grants decide; any grant allowing a capability allows it.
                 // A global connection without grants is connectable by everyone.
-                let mut user_perms = ConnectionUserPerms {
-                    can_connect: false,
-                    can_edit: false,
-                    can_clipboard: false,
-                    can_transfer: false,
-                };
+                let mut user_perms = ConnectionUserPerms::default();
                 let mut found = false;
                 while let Some(p_row) = p_rows.next()? {
                     found = true;
@@ -1067,6 +1072,7 @@ impl Database {
                     if p_row.get::<_, i64>(1)? != 0 { user_perms.can_edit = true; }
                     if p_row.get::<_, i64>(2)? != 0 { user_perms.can_clipboard = true; }
                     if p_row.get::<_, i64>(3)? != 0 { user_perms.can_transfer = true; }
+                    if p_row.get::<_, i64>(6)? != 0 { user_perms.can_power = true; }
                 }
 
                 if !found {
@@ -1139,7 +1145,7 @@ impl Database {
         let conn = self.conn.lock();
         let mut stmt = conn.prepare(
             "SELECT cp.id, cp.connection_id, cp.user_id, cp.group_id, COALESCE(u.username, g.name),
-                    cp.can_connect, cp.can_edit, cp.can_clipboard, cp.can_transfer
+                    cp.can_connect, cp.can_edit, cp.can_clipboard, cp.can_transfer, cp.can_power
              FROM connection_permissions cp
              LEFT JOIN users u ON u.id = cp.user_id
              LEFT JOIN groups g ON g.id = cp.group_id
@@ -1157,6 +1163,7 @@ impl Database {
                 can_edit: r.get::<_, i64>(6)? != 0,
                 can_clipboard: r.get::<_, i64>(7)? != 0,
                 can_transfer: r.get::<_, i64>(8)? != 0,
+                can_power: r.get::<_, i64>(9)? != 0,
             })
         })?;
         rows.collect()
@@ -1174,8 +1181,8 @@ impl Database {
         for (user_id, group_id, p) in grants {
             tx.execute(
                 "INSERT INTO connection_permissions
-                    (id, connection_id, user_id, group_id, can_connect, can_edit, can_clipboard, can_transfer)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    (id, connection_id, user_id, group_id, can_connect, can_edit, can_clipboard, can_transfer, can_power)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     Uuid::new_v4().to_string(),
                     connection_id,
@@ -1184,7 +1191,8 @@ impl Database {
                     p.can_connect as i64,
                     p.can_edit as i64,
                     p.can_clipboard as i64,
-                    p.can_transfer as i64
+                    p.can_transfer as i64,
+                    p.can_power as i64
                 ],
             )?;
         }
@@ -1237,8 +1245,8 @@ impl Database {
         let id = Uuid::new_v4().to_string();
         self.conn.lock().execute(
             "INSERT INTO connection_permissions
-                (id, connection_id, user_id, group_id, can_connect, can_edit, can_clipboard, can_transfer)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                (id, connection_id, user_id, group_id, can_connect, can_edit, can_clipboard, can_transfer, can_power)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 id,
                 connection_id,
@@ -1247,7 +1255,8 @@ impl Database {
                 perms.can_connect as i64,
                 perms.can_edit as i64,
                 perms.can_clipboard as i64,
-                perms.can_transfer as i64
+                perms.can_transfer as i64,
+                perms.can_power as i64
             ],
         )?;
         Ok(id)

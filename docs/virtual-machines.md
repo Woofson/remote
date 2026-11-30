@@ -1,6 +1,6 @@
 # Virtual machines on Proxmox
 
-Remote can show whether the virtual machine behind a connection is running, start it when someone connects, and lets admins start, shut down, reboot or force stop it from the connections list. Every power action is written to the activity log.
+Remote can show whether the virtual machine behind a connection is running, start it when someone connects, and lets admins (and users they allow) start, shut down, reboot or force stop it from the connections list. Every power action is written to the activity log.
 
 ## 1. Make an API token in Proxmox
 
@@ -39,12 +39,16 @@ A server with a certificate from a public certificate authority needs nothing ex
 
 In the connection editor (**General** tab), choose the Proxmox server and the virtual machine under **Virtual machine**. Only admins can set or change this link.
 
-The connections list then shows **Running**, **Stopped** or **Paused** next to the address, refreshed every 15 seconds while the list is open. Admins get a power button with:
+The connections list then shows **Running**, **Stopped** or **Paused** next to the address, refreshed every 15 seconds while the list is open. Admins, and users allowed to (see below), get a power button with:
 
 - **Start**: starts the machine, or resumes it when it is paused.
 - **Shut down**: asks the guest to shut down, like a short press on the power button. Windows and most Linux systems do this on their own; installing the QEMU guest agent in the machine makes it more reliable.
 - **Reboot**: restarts the guest the same way.
 - **Force stop**: switches the machine off at once, like pulling the plug. Unsaved work is lost.
+
+### Letting users start and stop their own machine
+
+In the connection editor's **Access** tab, tick **Power** on a user's or group's assignment. They then get the same power button on the connection as admins, and every action is written to the activity log under their name. Only admins can give this permission; it is off unless ticked. A user without it who tries anyway is refused, and the attempt is logged.
 
 ### Starting the machine when someone connects
 

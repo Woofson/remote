@@ -1879,6 +1879,9 @@ pub struct GrantPayload {
     pub can_clipboard: bool,
     #[serde(default = "default_true")]
     pub can_transfer: bool,
+    /// Start and stop the linked virtual machine (#9).
+    #[serde(default)]
+    pub can_power: bool,
 }
 
 fn default_true() -> bool {
@@ -1936,6 +1939,7 @@ pub async fn api_set_connection_permissions(
                 can_edit: g.can_edit,
                 can_clipboard: g.can_clipboard,
                 can_transfer: g.can_transfer,
+                can_power: g.can_power,
             },
         ));
     }

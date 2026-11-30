@@ -1678,7 +1678,7 @@ function renderConnectionsTable() {
           <div class="dir-actions">
             <button class="btn btn-accent btn-sm" data-dir-action="connect" data-id="${escapeHtml(c.id)}" title="Connect in pane ${pane}" ${perms.can_connect === false ? 'disabled' : ''}>Connect</button>
             ${connHasWake(c) && perms.can_connect !== false ? `<button class="dir-icon-btn" data-dir-action="wake" data-id="${escapeHtml(c.id)}" title="Wake: send a Wake-on-LAN packet to start this machine"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></button>` : ''}
-            ${connVmLink(c) && state.currentUser?.role === 'admin' ? `<button class="dir-icon-btn" data-dir-action="power" data-id="${escapeHtml(c.id)}" title="Virtual machine: start, shut down, reboot or force stop"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><path d="M12 7v3"/><path d="M14.5 8.2a3 3 0 1 1-5 0"/></svg></button>` : ''}
+            ${connVmLink(c) && (state.currentUser?.role === 'admin' || perms.can_power) ? `<button class="dir-icon-btn" data-dir-action="power" data-id="${escapeHtml(c.id)}" title="Virtual machine: start, shut down, reboot or force stop"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><path d="M12 7v3"/><path d="M14.5 8.2a3 3 0 1 1-5 0"/></svg></button>` : ''}
             <button class="dir-icon-btn" data-dir-action="link" data-id="${escapeHtml(c.id)}" title="Copy link (for bookmarks and shortcuts)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></button>
             ${canEdit ? `<button class="dir-icon-btn" data-dir-action="edit" data-id="${escapeHtml(c.id)}" title="Edit"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>` : ''}
             ${canEdit ? `<button class="dir-icon-btn danger" data-dir-action="delete" data-id="${escapeHtml(c.id)}" title="Delete"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg></button>` : ''}
@@ -6862,7 +6862,7 @@ async function prepareAssignments(conn) {
 }
 
 function addAssignmentRow(grant) {
-  const g = grant || { can_connect: true, can_edit: false, can_clipboard: true, can_transfer: true };
+  const g = grant || { can_connect: true, can_edit: false, can_clipboard: true, can_transfer: true, can_power: false };
   const target = g.user_id ? `u:${g.user_id}` : g.group_id ? `g:${g.group_id}` : '';
   const userOpts = state.usersCache
     .map((u) => `<option value="u:${escapeHtml(u.id)}" ${target === 'u:' + u.id ? 'selected' : ''}>${escapeHtml(u.username)}</option>`)
@@ -6882,6 +6882,7 @@ function addAssignmentRow(grant) {
     <label class="pw-check"><input type="checkbox" class="assign-edit" ${g.can_edit ? 'checked' : ''}/>Edit</label>
     <label class="pw-check"><input type="checkbox" class="assign-clipboard" ${g.can_clipboard ? 'checked' : ''}/>Clipboard</label>
     <label class="pw-check"><input type="checkbox" class="assign-transfer" ${g.can_transfer ? 'checked' : ''}/>Files</label>
+    <label class="pw-check" title="Start, shut down, reboot and force stop the virtual machine linked to this connection"><input type="checkbox" class="assign-power" ${g.can_power ? 'checked' : ''}/>Power</label>
     <button type="button" class="assign-remove" title="Remove">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
     </button>`;
@@ -6901,6 +6902,7 @@ async function saveAssignments(connId) {
       can_edit: row.querySelector('.assign-edit').checked,
       can_clipboard: row.querySelector('.assign-clipboard').checked,
       can_transfer: row.querySelector('.assign-transfer').checked,
+      can_power: row.querySelector('.assign-power').checked,
     });
   }
   const res = await apiFetch(`api/connections/${connId}/permissions`, {

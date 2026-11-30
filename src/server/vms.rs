@@ -543,8 +543,8 @@ pub async fn start_before_connect(
 
 // ---------------------------------------------------------------- power
 
-/// Admin (step 3 adds a per-user permission): start, shut down, reboot or force stop the
-/// VM behind a connection.
+/// Start, shut down, reboot or force stop the VM behind a connection: admins, and users
+/// whose assignment has "Power" ticked.
 #[derive(Deserialize)]
 pub struct PowerPayload {
     pub action: String,
@@ -558,8 +558,21 @@ pub async fn api_vm_power(
     Json(p): Json<PowerPayload>,
 ) -> ApiResult<Json<Value>> {
     let claims = extract_claims(&state, &headers)?;
-    require_admin(&claims)?;
-    let conn = state.db.get_connection_raw(&connection_id).map_err(db_err)?.ok_or_else(|| err(StatusCode::NOT_FOUND, "Connection not found"))?;
+    // Admins, and users whose assignment allows it (step 3).
+    let authz = authorize_connection(&state, &claims, &connection_id, "Power")?;
+    if !authz.perms.can_power {
+        state.db.log_audit(
+            Some(&authz.user.id),
+            &authz.user.username,
+            "ACCESS_DENIED",
+            Some(&authz.conn.id),
+            Some(&authz.conn.name),
+            Some(&format!("virtual machine power ({}) not allowed", p.action)),
+            ip.as_opt(),
+        );
+        return Err(err(StatusCode::FORBIDDEN, "You may not start or stop this virtual machine"));
+    }
+    let conn = authz.conn;
     let link = vm_link(&conn.settings_json).ok_or_else(|| err(StatusCode::BAD_REQUEST, "This connection is not linked to a virtual machine"))?;
     let server = state.db.get_vm_server(&link.server).map_err(db_err)?.ok_or_else(|| err(StatusCode::BAD_REQUEST, "The Proxmox server of this VM was removed"))?;
     let secret = state.config.read().server.jwt_secret.clone();
@@ -587,8 +600,8 @@ pub async fn api_vm_power(
     pve.power(&vm, call).await.map_err(fail)?;
     forget_states(&server.id);
     state.db.log_audit(
-        Some(&claims.sub),
-        &claims.username,
+        Some(&authz.user.id),
+        &authz.user.username,
         "VM_POWER",
         Some(&conn.id),
         Some(&conn.name),
