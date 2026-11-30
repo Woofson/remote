@@ -2864,6 +2864,15 @@ pub async fn ws_tunnel_handler(
         }
     };
     let shares = state.shares.clone();
+    // Virtual machines (#9): start the linked VM first when it is off.
+    let vm_start = (conn_rec.protocol != "local_pty").then(|| vms::start_on_connect(&conn_rec.settings_json)).flatten();
+    let vm_state = state.clone();
+    let vm_audit = {
+        let db = state.db.clone();
+        let (uid, uname, cid, cname, ip_text) =
+            (user.id.clone(), user.username.clone(), conn_rec.id.clone(), conn_rec.name.clone(), ip.as_opt().map(str::to_string));
+        move |details: String| db.log_audit(Some(&uid), &uname, "VM_POWER", Some(&cid), Some(&cname), Some(&details), ip_text.as_deref())
+    };
     let wake_audit = {
         let db = state.db.clone();
         let (uid, uname, cid, cname, ip_text) =
@@ -2907,8 +2916,14 @@ pub async fn ws_tunnel_handler(
                 .send(axum::extract::ws::Message::Text(json!({ "type": "pool_member", "pool": pool, "member": conn_rec.name }).to_string()))
                 .await;
         }
-        // Wake-on-LAN (#35): wake the machine first when it does not answer.
-        if conn_rec.protocol != "local_pty" {
+        if let Some((link, wait)) = &vm_start {
+            if !vms::start_before_connect(&vm_state, &mut socket, &conn_rec.host, conn_rec.port as u16, &conn_rec.name, link, *wait, vm_audit).await {
+                return;
+            }
+        }
+        // Wake-on-LAN (#35): wake the machine first when it does not answer (not needed when
+        // the VM is started above).
+        if conn_rec.protocol != "local_pty" && vm_start.is_none() {
             // A pool whose machines are all off wakes one that has Wake-on-LAN set up.
             if let Some(w) = crate::protocols::wol::WakeSettings::from_settings(&conn_rec.settings_json).filter(|w| w.on_connect).or(pool_wake) {
                 if !wake_before_connect(&mut socket, &w, &conn_rec.host, conn_rec.port as u16, &conn_rec.name, wake_audit).await {

@@ -1,6 +1,6 @@
 # Virtual machines on Proxmox
 
-Remote can show whether the virtual machine behind a connection is running, and lets admins start, shut down, reboot or force stop it from the connections list. Every power action is written to the activity log.
+Remote can show whether the virtual machine behind a connection is running, start it when someone connects, and lets admins start, shut down, reboot or force stop it from the connections list. Every power action is written to the activity log.
 
 ## 1. Make an API token in Proxmox
 
@@ -45,5 +45,11 @@ The connections list then shows **Running**, **Stopped** or **Paused** next to t
 - **Shut down**: asks the guest to shut down, like a short press on the power button. Windows and most Linux systems do this on their own; installing the QEMU guest agent in the machine makes it more reliable.
 - **Reboot**: restarts the guest the same way.
 - **Force stop**: switches the machine off at once, like pulling the plug. Unsaved work is lost.
+
+### Starting the machine when someone connects
+
+With **Start it when someone connects** ticked (the default), connecting to a machine that is off starts it first, and a paused machine is resumed. The session shows "Starting…" and connects as soon as the machine answers, waiting up to the time you set (180 seconds unless you choose otherwise). Anyone who may use the connection can start the machine this way; the start is written to the activity log under their name. If Proxmox cannot be reached, Remote simply tries to connect.
+
+A connection linked to a virtual machine uses this instead of Wake-on-LAN.
 
 Removing a Proxmox server keeps the connections working; they just no longer show the power state.

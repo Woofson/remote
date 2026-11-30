@@ -2583,7 +2583,9 @@ function setupTerminalProtocol(pane, ws, bodyEl) {
         const msg = JSON.parse(e.data);
         if (handleSessionMeta(pane, msg, term)) return;
         if (msg.type === 'waking') {
-          term.write(`\r\n\x1b[33mWaking up ${pane.conn ? pane.conn.name : 'the machine'}… (waiting up to ${msg.seconds} seconds)\x1b[0m\r\n`);
+          const name = pane.conn ? pane.conn.name : 'the machine';
+          const what = msg.via === 'vm' ? (msg.resume ? 'Resuming' : 'Starting') : 'Waking up';
+          term.write(`\r\n\x1b[33m${what} ${name}… (waiting up to ${msg.seconds} seconds)\x1b[0m\r\n`);
           return;
         }
         if (msg.type === 'error') {
@@ -2862,7 +2864,14 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
         const msg = JSON.parse(e.data);
         if (handleSessionMeta(pane, msg)) return;
         if (msg.type === 'waking') {
-          showSync(`Waking up ${pane.conn ? pane.conn.name : 'the machine'}…`, `Starting it with Wake-on-LAN; this can take up to ${msg.seconds} seconds.`);
+          const name = pane.conn ? pane.conn.name : 'the machine';
+          if (msg.via === 'vm') {
+            showSync(`${msg.resume ? 'Resuming' : 'Starting'} ${name}…`, msg.resume
+              ? 'The virtual machine was paused; it continues where it left off.'
+              : `The virtual machine was off and is starting; this can take up to ${msg.seconds} seconds.`);
+          } else {
+            showSync(`Waking up ${name}…`, `Starting it with Wake-on-LAN; this can take up to ${msg.seconds} seconds.`);
+          }
           return;
         }
         if (msg.type === 'init') {
@@ -8604,6 +8613,8 @@ async function prepareVmFields(vm) {
   const serverSel = document.getElementById('conn-vm-server');
   const vmSel = document.getElementById('conn-vm-id');
   state.vmEditOriginal = vm;
+  document.getElementById('conn-vm-start').checked = !vm || vm.start_on_connect !== false;
+  document.getElementById('conn-vm-wait').value = vm && vm.wait ? vm.wait : '';
   serverSel.innerHTML = '<option value="">None</option>';
   vmSel.innerHTML = '';
   vmSel.disabled = true;
@@ -8615,11 +8626,12 @@ async function prepareVmFields(vm) {
     serverSel.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(vm.server)}">Removed server</option>`);
   }
   serverSel.value = vm ? vm.server : '';
-  if (vm) await onVmServerChanged(vm.vmid);
+  await onVmServerChanged(vm ? vm.vmid : undefined);
 }
 
 async function onVmServerChanged(keepVmid) {
   const serverId = document.getElementById('conn-vm-server').value;
+  document.getElementById('conn-vm-start-row').style.display = serverId ? '' : 'none';
   const vmSel = document.getElementById('conn-vm-id');
   vmSel.innerHTML = '';
   vmSel.disabled = true;
@@ -8650,7 +8662,9 @@ function vmFieldValue() {
   if (proto === 'pool' || proto === 'local_pty') return null;
   const server = document.getElementById('conn-vm-server').value;
   const vmid = parseInt(document.getElementById('conn-vm-id').value, 10);
-  return server && vmid ? { server, vmid } : null;
+  if (!server || !vmid) return null;
+  const wait = parseInt(document.getElementById('conn-vm-wait').value, 10);
+  return { server, vmid, start_on_connect: document.getElementById('conn-vm-start').checked, ...(wait ? { wait: Math.min(900, Math.max(30, wait)) } : {}) };
 }
 
 // ---- Admin > Virtual machines (#9) ----

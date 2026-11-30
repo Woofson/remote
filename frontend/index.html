@@ -1071,7 +1071,11 @@
                   <select id="conn-vm-id" class="form-input" disabled></select>
                 </div>
               </div>
-              <p class="pw-hint" id="conn-vm-hint">Link this connection to the virtual machine it reaches: the connections list then shows whether it is running, and admins can start and stop it there. Add Proxmox servers in Admin &gt; Virtual machines.</p>
+              <div class="wol-row" id="conn-vm-start-row">
+                <label class="pw-check"><input type="checkbox" id="conn-vm-start" checked /> <span>Start it when someone connects</span></label>
+                <span class="wol-wait"><span class="text-sm text-muted">wait up to</span><input type="number" id="conn-vm-wait" class="form-input" min="30" max="900" placeholder="180" /><span class="text-sm text-muted">seconds</span></span>
+              </div>
+              <p class="pw-hint" id="conn-vm-hint">Link this connection to the virtual machine it reaches: the connections list then shows whether it is running, and admins can start and stop it there. When the machine is off or paused, connecting starts it first and waits until it answers. Add Proxmox servers in Admin &gt; Virtual machines.</p>
             </div>
 
             <!-- Test connection -->

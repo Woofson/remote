@@ -443,6 +443,104 @@ pub async fn api_vm_states(State(state): State<AppState>, headers: HeaderMap) ->
     Ok(Json(Value::Object(out)))
 }
 
+// ---------------------------------------------------------------- start on connect (step 2)
+
+/// Default time to wait for a started VM to answer (Windows can take a while).
+pub const DEFAULT_START_WAIT: u64 = 180;
+
+/// Start (or resume) the linked VM when someone connects (`vm.start_on_connect`, on unless
+/// switched off), waiting up to `vm.wait` seconds.
+pub fn start_on_connect(settings_json: &str) -> Option<(VmLink, u64)> {
+    let link = vm_link(settings_json)?;
+    let v: Value = serde_json::from_str(settings_json).ok()?;
+    let vm = v.get("vm")?;
+    if vm.get("start_on_connect").and_then(|b| b.as_bool()) == Some(false) {
+        return None;
+    }
+    let wait = vm.get("wait").and_then(|w| w.as_u64()).unwrap_or(DEFAULT_START_WAIT).clamp(30, 900);
+    Some((link, wait))
+}
+
+/// Before connecting: make sure the VM runs and its port answers. Returns false (after telling
+/// the browser why) when the session cannot go ahead. When Proxmox cannot be asked, the
+/// connection is simply tried.
+pub async fn start_before_connect(
+    state: &AppState,
+    socket: &mut crate::protocols::hub::HubSocket,
+    host: &str,
+    port: u16,
+    name: &str,
+    link: &VmLink,
+    wait_secs: u64,
+    audit: impl Fn(String),
+) -> bool {
+    use crate::protocols::wol::reachable;
+    use axum::extract::ws::Message;
+    let say = |m: Value| Message::Text(m.to_string());
+    let Ok(Some(server)) = state.db.get_vm_server(&link.server) else {
+        return true;
+    };
+    let secret = state.config.read().server.jwt_secret.clone();
+    let pve = match Pve::for_server(&server, &secret) {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!("VM start on connect: {}", e.describe());
+            return true;
+        }
+    };
+    let mut vm = match pve.list().await.map(|l| l.into_iter().find(|v| v.vmid == link.vmid)) {
+        Ok(Some(vm)) => vm,
+        Ok(None) => {
+            tracing::warn!("VM start on connect: VM {} not found on {}", link.vmid, server.name);
+            return true;
+        }
+        Err(e) => {
+            tracing::warn!("VM start on connect: {}", e.describe());
+            return true;
+        }
+    };
+    pve.refine_state(&mut vm).await;
+    let label = if vm.name.is_empty() { format!("VM {}", vm.vmid) } else { vm.name.clone() };
+    let resume = match vm.state.as_str() {
+        "running" => {
+            if reachable(host, port, Duration::from_millis(1500)).await {
+                return true;
+            }
+            None // already starting: just wait for it
+        }
+        "stopped" => Some(false),
+        "paused" => Some(true),
+        _ => return true,
+    };
+    if let Some(resume) = resume {
+        if let Err(e) = pve.power(&vm, if resume { "resume" } else { "start" }).await {
+            let _ = socket
+                .send(say(json!({ "type": "error", "message": format!("Could not start {}: {}", name, e.describe()) })))
+                .await;
+            return false;
+        }
+        forget_states(&server.id);
+        audit(format!("{} (on connect): VM {} ({}) on {}", if resume { "resume" } else { "start" }, vm.vmid, vm.name, server.name));
+    }
+    let _ = socket
+        .send(say(json!({ "type": "waking", "via": "vm", "resume": resume == Some(true), "vm": label, "seconds": wait_secs })))
+        .await;
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(wait_secs) {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        if reachable(host, port, Duration::from_secs(2)).await {
+            // The port opens before the login screen is quite ready.
+            let settle = if resume == Some(true) { 1 } else { 5 };
+            tokio::time::sleep(Duration::from_secs(settle)).await;
+            return true;
+        }
+    }
+    let _ = socket
+        .send(say(json!({ "type": "error", "message": format!("{} did not start within {} seconds", name, wait_secs) })))
+        .await;
+    false
+}
+
 // ---------------------------------------------------------------- power
 
 /// Admin (step 3 adds a per-user permission): start, shut down, reboot or force stop the
@@ -711,6 +809,11 @@ mod tests {
         assert_eq!(normalize_url("https://pve.lan:443/").unwrap(), "https://pve.lan:443");
         assert_eq!(normalize_url("pve.lan:8006/#v1").unwrap(), "https://pve.lan:8006");
         assert!(normalize_url("http://pve.lan").is_err());
+
+        let (l, wait) = start_on_connect(r#"{"vm":{"server":"s1","vmid":100}}"#).unwrap();
+        assert_eq!((l.vmid, wait), (100, DEFAULT_START_WAIT), "on by default");
+        assert!(start_on_connect(r#"{"vm":{"server":"s1","vmid":100,"start_on_connect":false}}"#).is_none());
+        assert_eq!(start_on_connect(r#"{"vm":{"server":"s1","vmid":100,"wait":5}}"#).map(|x| x.1), Some(30));
 
         let fp = fingerprint_text(b"hello");
         assert_eq!(parse_fingerprint(&fp).map(|b| b.len()), Some(32));
