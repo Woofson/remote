@@ -4,6 +4,16 @@ All notable changes to Remote are documented here. The project follows [Semantic
 
 ---
 
+## [0.24.1] - 2026-11-30
+
+### Upgrading from 0.24.0
+- Nothing to do. Existing RDP and VNC connections switch to the new Internet picture mode automatically. For a machine on a fast local network, pick "Local network" under Network in the connection editor to keep the old behaviour. Reload the page once (Ctrl+F5) after upgrading.
+
+### Fixed
+- **Remote desktops are responsive over slow internet connections** (#40). Before, every screen change was sent uncompressed and in full, so on a slow link the picture fell further and further behind until the session became unusable. Now RDP and VNC connections send the picture compressed (lossless, so it looks exactly the same) and always up to date: when the connection cannot keep up, intermediate frames are skipped and only the newest picture is sent. In tests over a slow link this used about 20 times less data and the picture no longer lagged behind. A new per-connection setting (Network) chooses between "Internet: compressed, skips frames on a slow connection" (the default) and "Local network: uncompressed, every frame".
+
+---
+
 ## [0.24.0] - 2026-11-30
 
 ### Upgrading from 0.23.0
