@@ -3764,7 +3764,7 @@ function applyTerminalTouchMods(pane, data) {
 }
 
 // Session preferences (Settings > Sessions), saved per user on the server.
-const SESSION_PREF_DEFAULTS = { confirmClose: true, closeButton: 'subtle', touchMode: 'touchpad', termFontTouch: 13, termFontDesk: 13 };
+const SESSION_PREF_DEFAULTS = { confirmClose: true, homeAtSignIn: true, closeButton: 'subtle', touchMode: 'touchpad', termFontTouch: 13, termFontDesk: 13 };
 let sessionPrefs = { ...SESSION_PREF_DEFAULTS };
 
 function applySessionPrefs(p) {
@@ -3774,6 +3774,8 @@ function applySessionPrefs(p) {
   document.body.classList.toggle('close-btn-hidden', sessionPrefs.closeButton === 'hidden');
   const confirmBox = document.getElementById('pref-confirm-close');
   if (confirmBox) confirmBox.checked = !!sessionPrefs.confirmClose;
+  const homeBox = document.getElementById('pref-home-at-signin');
+  if (homeBox) homeBox.checked = sessionPrefs.homeAtSignIn !== false;
   const closeSel = document.getElementById('pref-close-button');
   if (closeSel) closeSel.value = sessionPrefs.closeButton;
   // Terminals opened before the preferences arrived take the remembered text size.
@@ -3878,6 +3880,9 @@ document.addEventListener('change', (e) => {
   if (!e.target) return;
   if (e.target.id === 'pref-confirm-close') {
     applySessionPrefs({ ...sessionPrefs, confirmClose: e.target.checked });
+    saveSessionPrefs();
+  } else if (e.target.id === 'pref-home-at-signin') {
+    applySessionPrefs({ ...sessionPrefs, homeAtSignIn: e.target.checked });
     saveSessionPrefs();
   } else if (e.target.id === 'pref-close-button') {
     applySessionPrefs({ ...sessionPrefs, closeButton: e.target.value });
@@ -8702,9 +8707,9 @@ function workspaceBusy() {
   return floatKeys().length > 0 || [1, 2, 3, 4].some((i) => state.paneTabs[i].some((t) => t.conn || t.socket || t.parked));
 }
 
-/** After sign-in: Home when nothing is open. */
+/** After sign-in: Home when nothing is open, unless the user switched that off. */
 function showLauncherIfIdle() {
-  if (!workspaceBusy()) showLauncher();
+  if (sessionPrefs.homeAtSignIn !== false && !workspaceBusy()) showLauncher();
 }
 
 function showLauncher() {

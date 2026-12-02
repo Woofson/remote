@@ -1524,7 +1524,7 @@
           <nav class="panel-nav" id="settings-panel-nav">
             <button type="button" class="panel-nav-btn active" data-panel-page="account" data-keywords="account profile photo avatar name email password change">Account</button>
             <button type="button" class="panel-nav-btn" data-panel-page="security" data-keywords="security two-factor 2fa totp authenticator recovery codes phone">Security</button>
-            <button type="button" class="panel-nav-btn" data-panel-page="appearance" data-keywords="appearance theme colours colors dark light">Appearance</button>
+            <button type="button" class="panel-nav-btn" data-panel-page="appearance" data-keywords="home start sign-in login startup appearance theme colours colors dark light">Appearance</button>
             <button type="button" class="panel-nav-btn" data-panel-page="sessions" data-keywords="sessions close disconnect confirm button pane">Sessions</button>
             <button type="button" class="panel-nav-btn" data-panel-page="recordings" data-keywords="recordings recording playback replay watch download share shared with me">Recordings</button>
             <button type="button" class="panel-nav-btn" data-panel-page="shortcuts" data-keywords="shortcuts keyboard keys hotkeys">Shortcuts</button>
@@ -1610,6 +1610,8 @@
             <section class="panel-page" data-page="appearance">
               <div class="panel-page-header"><h3>Appearance</h3></div>
               <label class="pw-check"><input type="checkbox" id="theme-follow-browser" /> <span>Follow the browser's light/dark setting</span></label>
+              <label class="pw-check"><input type="checkbox" id="pref-home-at-signin" checked /> <span>Show Home at sign-in</span></label>
+              <p class="pw-hint" style="margin: -2px 0 10px 24px;">Off: you start on the empty workspace. The Home button in the header still opens it.</p>
               <div id="theme-grid" class="theme-grid"></div>
             </section>
             <section class="panel-page" data-page="sessions">
@@ -1857,7 +1859,7 @@
               <span>System & Runtime Architecture</span>
             </div>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 11px;">
-              <div><span style="color: var(--woofson-text-muted);">Author:</span> <strong style="color: var(--woofson-text-main);">Bolt J Woofson</strong></div>
+              <div><span style="color: var(--woofson-text-muted);">Author:</span> <strong style="color: var(--woofson-text-main);">Terje Tintin Tinnion</strong></div>
               <div><span style="color: var(--woofson-text-muted);">Contact:</span> <a href="mailto:labs@boop.no" style="color: var(--woofson-accent); text-decoration: none;">labs@boop.no</a></div>
               <div><span style="color: var(--woofson-text-muted);">Backend:</span> <span style="font-family: var(--font-mono);">Rust 2021 (Axum 0.7)</span></div>
               <div><span style="color: var(--woofson-text-muted);">Protocols:</span> <span>RDP, VNC, SSH, Telnet, local shell</span></div>

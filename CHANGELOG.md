@@ -9,6 +9,7 @@ All notable changes to Remote are documented here. The project follows [Semantic
 ### Added
 - **Export and import connections** (Admin > Connections): all, the ticked ones, or one, to a file that another Remote imports. Settings, icons, owner and assignments come along (users and groups matched by name); saved passwords and keys only when a passphrase is chosen, locked in the file with it. On import you choose what to bring in, and for connections that are already there whether to skip, copy or replace them; a summary lists users, groups and virtual machine servers that were not found. ([guide](docs/getting-started.md#moving-connections-to-another-remote))
 - **Connections for a user or group**: a Connections… button in Admin > Users & Groups lists every connection to tick, with the permissions for each; for a user it also shows what they get through groups. ([guide](docs/getting-started.md#6-add-people))
+- **Show Home at sign-in** (Settings > Appearance, on by default): untick it to start on the empty workspace; saved on the account, so it follows you to every device.
 - **Assign many at once**: tick connections in Admin > Connections and use Assign selected… to give or remove access for several users and groups in one step.
 
 ### Changed

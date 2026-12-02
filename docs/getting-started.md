@@ -65,7 +65,7 @@ After sign-in, the **Home page** shows every connection you may use as a tile: c
 - **Open in**: the workspace or a floating window (where floating windows are allowed).
 - **Customise** (sliders): the greeting at the top (`{name}` becomes the person's name; empty for none), the background (plain, a subtle glow, or a picture: uploaded or from a web address), tile alignment and tile size, and **Arrange tiles…** for the order, hidden tiles and each tile's own title and icon. **Reset to default** goes back to the admins' Home page.
 
-Everyone can pin favourites with the star. Admins see two tabs in Customise: **My Home** and **Everyone** (the starting Home page for all who have not changed their own). The **Own Home** column in Admin > Users decides who may customise.
+Everyone can pin favourites with the star. Admins see two tabs in Customise: **My Home** and **Everyone** (the starting Home page for all who have not changed their own). The **Own Home** column in Admin > Users decides who may customise. Home opens after sign-in when nothing else is open; to start on the empty workspace instead, untick **Show Home at sign-in** in Settings > Appearance (the Home button still opens it).
 
 On a slow internet connection, keep **Display > Picture over** on *Internet* (the default). On a fast local network, *Local network* gives the smoothest motion.
 
