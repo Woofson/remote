@@ -6,6 +6,9 @@ All notable changes to Remote are documented here. The project follows [Semantic
 
 ## [Unreleased]
 
+### Changed
+- **Esc closes one window at a time**: only the window on top closes (the Admin panel or connections list under the connection editor stays open). A window with a form (connection editor, user, Customise Home, change tile, group members, access, export and import) asks "Discard your changes?" when something was changed and not saved; Enter or Esc keeps editing. Holding Esc down closes one window, not the whole stack.
+
 ## [0.27.0] - 2026-12-02
 
 ### Upgrading from 0.26.0

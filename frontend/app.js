@@ -6593,19 +6593,11 @@ function setupKeyboardShortcuts() {
         toggleFullWindow();
         return;
       }
-      // Close open modals / menus
+      // Close open menus
       document.getElementById('profile-dropdown-menu')?.classList.remove('active');
       const pm = document.getElementById('profile-dropdown-menu');
       if (pm) pm.style.display = 'none';
-      closeHelpModal();
-      closeAboutModal();
-      closeUserProfileModal();
-      closeConnectionsModal();
-      closeConnectionEditModal();
-      closeSettingsModal();
-      closeAuditModal();
-      closeUsersModal();
-      closeUserEditModal();
+      // Windows close one at a time (see "Esc closes the top window"), not all at once.
       document.getElementById('pane-settings-popup')?.remove();
       document.getElementById('pane-kbd-dropdown')?.remove();
       return;
@@ -6748,6 +6740,7 @@ async function uploadConnIcon(e) {
   const icon = await uploadIconFile(file);
   if (icon) {
     setConnIcon(icon);
+    markEscDirty('connection-edit-modal');
     showToast('Icon uploaded; save the connection to keep it', 'success');
   }
 }
@@ -6773,7 +6766,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!cell) return;
     const ref = `selfhst:${cell.dataset.iconSlug}`;
     if (iconPickCallback) iconPickCallback(ref);
-    else setConnIcon(ref);
+    else { setConnIcon(ref); markEscDirty('connection-edit-modal'); }
     closeIconPicker();
   });
 });
@@ -7311,6 +7304,8 @@ function makeDraggable(box, header) {
 // ================= In-app Dialog (replaces confirm/prompt/alert) =================
 let uiDialogResolve = null;
 let uiDialogMode = 'confirm';
+/** What the Cancel button resolves to (Esc, the X and clicking outside always give null). */
+let uiDialogCancelValue = null;
 let uiDialogCopyValue = '';
 
 function setupUiDialog() {
@@ -7322,7 +7317,7 @@ function setupUiDialog() {
   const input = document.getElementById('ui-dialog-input');
 
   document.getElementById('ui-dialog-ok').addEventListener('click', uiDialogAccept);
-  document.getElementById('ui-dialog-cancel').addEventListener('click', () => closeUiDialog(null));
+  document.getElementById('ui-dialog-cancel').addEventListener('click', () => closeUiDialog(uiDialogCancelValue));
   document.getElementById('ui-dialog-x').addEventListener('click', () => closeUiDialog(null));
   overlay.addEventListener('mousedown', (e) => {
     if (e.target === overlay) closeUiDialog(null);
@@ -7350,13 +7345,14 @@ function setupUiDialog() {
   makeDraggable(box, header);
 }
 
-function openUiDialog({ title, message = '', mode = 'confirm', value = '', placeholder = '', okText = 'OK', cancelText = 'Cancel', danger = false, link = '' }) {
+function openUiDialog({ title, message = '', mode = 'confirm', value = '', placeholder = '', okText = 'OK', cancelText = 'Cancel', danger = false, link = '', cancelValue = null }) {
   setupUiDialog();
   if (uiDialogResolve) closeUiDialog(null);
 
   return new Promise((resolve) => {
     uiDialogResolve = resolve;
     uiDialogMode = mode;
+    uiDialogCancelValue = cancelValue;
     uiDialogCopyValue = value;
 
     const overlay = document.getElementById('ui-dialog');
@@ -9042,7 +9038,7 @@ function openHomeCustomize() {
     const shows = launcherGreeting({ ...LAUNCHER_LOOK_DEFAULT, ...drafts[tab].look });
     q('[data-hc-shows]').textContent = shows ? `Shows as: ${shows}` : 'No greeting is shown.';
   };
-  const changed = () => { drafts[tab].touched = true; preview(); };
+  const changed = () => { drafts[tab].touched = true; overlay.dataset.dirty = '1'; preview(); };
   const refreshLook = wireLookControls(q('[data-hc-look]'), () => drafts[tab].look, changed);
   const showTab = () => {
     overlay.querySelectorAll('[data-hc-tab]').forEach((b) => {
@@ -9310,14 +9306,14 @@ function editLauncherTile(id) {
   };
   preview();
   const close = () => overlay.remove();
-  overlay.querySelector('#tile-edit-choose').onclick = () => openIconPicker((ref) => { icon = ref; preview(); }, document.getElementById('tile-edit-name').value || c.name, icon);
+  overlay.querySelector('#tile-edit-choose').onclick = () => openIconPicker((ref) => { icon = ref; overlay.dataset.dirty = '1'; preview(); }, document.getElementById('tile-edit-name').value || c.name, icon);
   overlay.querySelector('#tile-edit-upload').onclick = () => overlay.querySelector('#tile-edit-file').click();
   overlay.querySelector('#tile-edit-file').onchange = async (e) => {
     const ref = await uploadIconFile(e.target.files && e.target.files[0]);
     e.target.value = '';
-    if (ref) { icon = ref; preview(); }
+    if (ref) { icon = ref; overlay.dataset.dirty = '1'; preview(); }
   };
-  overlay.querySelector('#tile-edit-default').onclick = () => { icon = ''; preview(); };
+  overlay.querySelector('#tile-edit-default').onclick = () => { icon = ''; overlay.dataset.dirty = '1'; preview(); };
   overlay.querySelector('#tile-edit-cancel').onclick = close;
   overlay.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); if (e.key === 'Enter' && e.target.id === 'tile-edit-name') overlay.querySelector('#tile-edit-ok').click(); });
   overlay.querySelector('#tile-edit-ok').onclick = () => {
@@ -10294,6 +10290,7 @@ function showConnIo(title, html, okText, action) {
   ok.disabled = false;
   document.getElementById('conn-io-cancel').textContent = action ? 'Cancel' : 'Close';
   connIoAction = action;
+  delete document.getElementById('conn-io').dataset.dirty;
   document.getElementById('conn-io').style.display = 'flex';
 }
 
@@ -10662,5 +10659,102 @@ document.addEventListener('click', (e) => {
   if (cell) {
     openEditConnectionModal(cell.dataset.connAccess);
     if (typeof switchConnTab === 'function') setTimeout(() => switchConnTab('access'), 0);
+  }
+});
+
+// ================= Esc closes the top window =================
+// One Esc closes only the window on top (the one below stays open). A window with a form
+// asks first when something in it was changed and not saved, so a stray Esc never throws
+// away a half-filled connection. Runs before every other key handler.
+
+/** Windows Esc may close, with how; `guard` asks before discarding unsaved changes. */
+const ESC_LAYERS = {
+  'connection-edit-modal': { close: () => closeConnectionEditModal(), guard: true },
+  'user-edit-modal': { close: () => closeUserEditModal(), guard: true },
+  'conn-io': { close: () => closeConnIo(), guard: true },
+  'group-members': { close: () => closeGroupMembers(), guard: true },
+  'home-customize': { close: (o) => o.querySelector('[data-hc-cancel]')?.click(), guard: true },
+  'tile-edit': { close: (o) => o.querySelector('#tile-edit-cancel')?.click(), guard: true },
+  'icon-picker': { close: () => closeIconPicker() },
+  'connections-modal': { close: () => closeConnectionsModal() },
+  'admin-panel': { close: () => closeAdminPanel() },
+  'settings-panel': { close: () => closePersonalSettings() },
+  'help-modal': { close: () => closeHelpModal() },
+  'about-modal': { close: () => closeAboutModal() },
+};
+
+function markEscDirty(id) {
+  const el = document.getElementById(id);
+  if (el) el.dataset.dirty = '1';
+}
+
+/** The visible window on top: highest stacking level, then the one added last. */
+function topEscLayer() {
+  let top = null;
+  let topZ = -Infinity;
+  for (const el of document.querySelectorAll('.modal-overlay')) {
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+    const z = parseInt(cs.zIndex, 10) || 0;
+    if (z >= topZ) { top = el; topZ = z; }
+  }
+  return top;
+}
+
+let escAsking = false;
+
+window.addEventListener('keydown', async (e) => {
+  if (e.key !== 'Escape') return;
+  const top = topEscLayer();
+  const layer = top && ESC_LAYERS[top.id];
+  if (!layer) return; // no window, or one with its own Esc rules (prompts, sign-in, 2FA)
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  // A held-down Esc closes one window, not a whole stack (and never answers the question).
+  if (escAsking || e.repeat) return;
+  if (layer.guard && top.dataset.dirty) {
+    escAsking = true;
+    const r = await openUiDialog({
+      title: 'Discard your changes?',
+      message: 'Something in this window was changed and not saved yet.',
+      okText: 'Keep editing',
+      cancelText: 'Discard',
+      cancelValue: 'discard',
+    });
+    escAsking = false;
+    if (r !== 'discard') return; // Keep editing, Esc, the X: nothing is lost
+  }
+  delete top.dataset.dirty;
+  layer.close(top);
+}, true);
+
+// Typing, ticking and choosing in a guarded window counts as a change (search boxes do not).
+for (const type of ['input', 'change']) {
+  document.addEventListener(type, (e) => {
+    const t = e.target;
+    if (!t || !t.closest || t.type === 'search' || t.type === 'file') return;
+    const overlay = t.closest('.modal-overlay');
+    if (overlay && ESC_LAYERS[overlay.id]?.guard) overlay.dataset.dirty = '1';
+  }, true);
+}
+// Adding or removing an assignment row in the editor is a change too.
+document.addEventListener('click', (e) => {
+  if (e.target.closest && e.target.closest('#connection-edit-modal .assign-remove, #connection-edit-modal [onclick^="addAssignmentRow"]')) markEscDirty('connection-edit-modal');
+}, true);
+// A window that opens or closes starts clean.
+document.addEventListener('DOMContentLoaded', () => {
+  const watch = new MutationObserver((list) => {
+    for (const m of list) {
+      const el = m.target;
+      const shown = el.style.display !== 'none' && el.style.display !== '';
+      if (el.dataset.escShown !== String(shown)) {
+        el.dataset.escShown = String(shown);
+        delete el.dataset.dirty;
+      }
+    }
+  });
+  for (const id of ['connection-edit-modal', 'user-edit-modal', 'conn-io', 'group-members']) {
+    const el = document.getElementById(id);
+    if (el) watch.observe(el, { attributes: true, attributeFilter: ['style'] });
   }
 });
