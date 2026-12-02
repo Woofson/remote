@@ -6,6 +6,12 @@ All notable changes to Remote are documented here. The project follows [Semantic
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-02
+
+### Upgrading from 0.26.0
+- Nothing to do. New settings are created automatically; nothing changes for anyone until they use the new options.
+- Reload open browser tabs once (Ctrl+F5).
+
 ### Added
 - **Export and import connections** (Admin > Connections): all, the ticked ones, or one, to a file that another Remote imports. Settings, icons, owner and assignments come along (users and groups matched by name); saved passwords and keys only when a passphrase is chosen, locked in the file with it. On import you choose what to bring in, and for connections that are already there whether to skip, copy or replace them; a summary lists users, groups and virtual machine servers that were not found. ([guide](docs/getting-started.md#moving-connections-to-another-remote))
 - **Connections for a user or group**: a Connections… button in Admin > Users & Groups lists every connection to tick, with the permissions for each; for a user it also shows what they get through groups. ([guide](docs/getting-started.md#6-add-people))
@@ -17,6 +23,7 @@ All notable changes to Remote are documented here. The project follows [Semantic
 - **Home page top bar**: small ghost buttons that glow on hover replace the big search box, the Open in dropdown and the Customise and Arrange buttons. Search opens from the magnifier or by just typing; Open in is a two-icon switch (workspace or floating window).
 - **Customise Home** dialog: the greeting (new; `{name}` becomes the person's name, empty for none), background, tile alignment and size in one place, with Arrange tiles… and Reset to default. Admins switch between My Home and Everyone.
 - Admin > Users & Groups: users are listed as rows that wrap instead of a wide table, and no admin page scrolls sideways any more, also on phones.
+- About shows the build number, the commit (linked to GitHub, marked when built with local changes) and the build time, so a self-built copy shows exactly what it is.
 - The connection editor, the user dialog, group members and the icon picker keep one size while open; longer content scrolls inside, and the buttons stay in place.
 
 ### Fixed

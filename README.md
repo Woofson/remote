@@ -15,6 +15,8 @@
 
 Remote is a web gateway for remote access. You open RDP and VNC desktops, SSH and Telnet terminals, and shells on the server itself in your browser, side by side in one workspace. Nothing needs to be installed on the computer you work from.
 
+It also works as a small VDI: a Home page with each person's desktops and apps as tiles, single Windows apps without the desktop around them, and virtual machines that start when someone connects and shut down or pause when nobody uses them.
+
 It is a single Rust program with the web interface built in and an embedded SQLite database.
 
 | Home page | Single apps |
@@ -37,7 +39,7 @@ It is a single Rust program with the web interface built in and an embedded SQLi
 - **Local shell** on the Remote server. Each connection can use the server default or any shell installed on the server (fish, bash, zsh and so on).
 
 **Workspace**
-- **Home page**: after sign-in, the desktops, apps and terminals you may use as tiles, grouped, with search, the power state of virtual machines and a power button where allowed. Pin favourites to the front, and arrange your own Home page: your own order, titles and icons (uploaded or from selfh.st), hide what you do not use, and choose the greeting, the background (plain, a subtle glow or your own picture), tile alignment and tile size, all in one Customise dialog. Admins arrange the starting layout for everyone and decide per user whether they may customise (on by default). Opens in the workspace or a floating window. The Home button brings it back.
+- **Home page**: after sign-in, the desktops, apps and terminals you may use as tiles, grouped, with search, the power state of virtual machines and a power button where allowed. Pin favourites to the front, and arrange your own Home page: your own order, titles and icons (uploaded or from selfh.st), hide what you do not use, and choose the greeting, the background (plain, a subtle glow or your own picture), tile alignment and tile size, all in one Customise dialog. Admins arrange the starting layout for everyone and decide per user whether they may customise (on by default). Opens in the workspace or a floating window, after sign-in unless you switch that off. The Home button brings it back.
 - One to four panes (single, side by side, stacked, triple, 2x2), picked from the layout menu or with `Alt+1` to `Alt+4`. Your last layout is remembered.
 - Tabs: several sessions in one pane. Opening a connection into a busy pane adds a tab, and sessions in hidden tabs keep running. Drag tabs to reorder them or onto another pane to move the live session there. Your tabs are remembered on your account and come back unconnected; each connects when you open it. Remote desktops in hidden tabs or panes pause their screen updates to save bandwidth.
 - Works over slow internet connections: per connection, remote desktops send the picture compressed and always up to date, skipping frames when the connection cannot keep up, or uncompressed with every frame for a fast local network.
@@ -65,7 +67,9 @@ It is a single Rust program with the web interface built in and an embedded SQLi
 - Local accounts with Argon2id password hashing, or single sign-on with any OpenID Connect provider, with automatic accounts and group-to-role mapping.
 - **Directory sign-in** with LDAP or Active Directory accounts from the normal login form: accounts are made at the first sign-in, roles and Remote groups follow the directory groups (also groups inside groups), and Remote's two-factor authentication works for them too. Set up and tested under Admin > Directory.
 - Roles: Admin, Operator and Viewer. Per connection you control who may connect or edit, the clipboard direction, file transfer and view-only mode.
-- Connections are private or global; admins choose a connection's owner and share it with users and groups. Saved connection passwords and keys are encrypted (AES-256-GCM).
+- Connections are private or global; admins choose a connection's owner and share it with users and groups: from the connection, from a user or group (tick the connections they may use), or many connections at once. A Who has access column shows it at a glance.
+- Export and import connections to move them to another Remote, with settings, icons and assignments; saved passwords only when locked with a passphrase.
+- Saved connection passwords and keys are encrypted (AES-256-GCM).
 - Connections directory with search, filters and sorting; an editor with a **Test connection** button; icons from [selfh.st/icons](https://selfh.st/icons/) (fetched and cached by the server) or your own upload.
 - Your settings (theme, layout, pane colours and names) are stored on your account and follow you to other devices.
 
