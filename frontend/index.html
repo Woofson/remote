@@ -1083,12 +1083,20 @@
                 <label style="font-size: 11px; font-weight: 600;">Domain / Workgroup</label>
                 <input type="text" id="conn-rdp-domain" class="form-input" placeholder="e.g. WORKGROUP" />
               </div>
-              <div class="form-group">
+              <div class="form-group" id="group-rdp-cert">
                 <label style="font-size: 11px; font-weight: 600;">TLS / SSL Certificate Trust</label>
                 <select id="conn-rdp-ignore-cert" class="form-input">
                     <option value="true" selected>✅ Always Trust (Ignore Self-Signed Certs)</option>
                     <option value="false">🔒 Strict TLS Verification</option>
                   </select>
+              </div>
+              <div class="form-group" style="grid-column: 1 / -1;">
+                <label for="conn-rdp-security" style="font-size: 11px; font-weight: 600;">Security</label>
+                <select id="conn-rdp-security" class="form-input" onchange="setRdpSecurity()">
+                  <option value="auto" selected>Automatic (NLA or TLS)</option>
+                  <option value="legacy">Legacy (Windows XP, Server 2003)</option>
+                </select>
+                <p class="pw-hint conn-legacy-note" id="conn-rdp-legacy-note" style="display:none;">The old Remote Desktop security of Windows XP and Server 2003. It uses RC4 encryption, which is weak: someone who can watch the network between the Remote server and this machine could read along. Use it only on a trusted network. The browser side stays protected by Remote's own https.</p>
               </div>
             </div>
 

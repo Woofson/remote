@@ -27,6 +27,10 @@ pub mod rdp;
 mod audio_capture;
 /// Remote addition (#11).
 mod rail_windows;
+/// Remote addition (#42): the old RDP security of Windows XP and Server 2003.
+pub mod legacy_security;
+/// Remote addition (#42): bitmap tiles stored wider than they are drawn.
+mod bitmap_stride;
 #[cfg(all(windows, all()))]
 mod clipboard;
 

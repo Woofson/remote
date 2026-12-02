@@ -7,11 +7,16 @@ All notable changes to Remote are documented here. The project follows [Semantic
 ## [Unreleased]
 
 ### Added
+- **Legacy RDP** (#42): connect to Windows XP and Server 2003, which only offer the old Remote Desktop security. Per connection: Security *Legacy* in the editor (General tab), with a warning that its RC4 encryption is weak and meant for trusted networks; admins see a Legacy label in Admin > Connections and the switch is written to the activity log. Signs in with the saved password; picture, keyboard, mouse, clipboard, sound and the Files / Shared drives work (tested on Windows XP). A machine that needs it while set to Automatic now says so plainly.
 - **Type to find in the Connections window**: just start typing; the list narrows, the best match (name starting with what you typed first) is highlighted with a glowing Connect button, Enter opens it and the arrow keys pick another. The first Esc clears the search, the next closes the window.
 
 ### Changed
 - **Connection editor tabs rearranged**: username, password, and for RDP the domain and certificate trust are on General, next to the host they belong to and the Test connection button. Wake-on-LAN and the virtual machine link have their own **Power** tab. Private or global (Access Scope) moved to Access, next to the owner. The Login tab is now **Keys** and only shows for SSH (private key and certificate). Nothing about saved connections changes.
 - **Esc closes one window at a time**: only the window on top closes (the Admin panel or connections list under the connection editor stays open). A window with a form (connection editor, user, Customise Home, change tile, group members, access, export and import) asks "Discard your changes?" when something was changed and not saved; Enter or Esc keeps editing. Holding Esc down closes one window, not the whole stack.
+
+### Fixed
+- Why an RDP connection failed (wrong password, security mismatch) now shows under "Session Disconnected"; the explanation used to be dropped before it reached the browser.
+- Pictures from older Windows (XP, Server 2003) no longer slide into diagonal stripes: tiles stored wider than they are drawn are cropped first.
 
 ## [0.27.0] - 2026-12-02
 

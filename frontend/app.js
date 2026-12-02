@@ -1802,6 +1802,21 @@ function resetConnEditor() {
   document.getElementById('conn-edit-box').style.transform = '';
 }
 
+/** Legacy RDP (#42) is set on this connection. */
+function connIsLegacy(c) {
+  try { return c.protocol === 'rdp' && JSON.parse(c.settings_json || '{}').rdp_security === 'legacy'; } catch (e) { return false; }
+}
+
+/** Security choice for RDP (#42): Legacy shows its warning and hides the TLS-only setting. */
+function setRdpSecurity(value) {
+  const sel = document.getElementById('conn-rdp-security');
+  if (!sel) return;
+  if (value) sel.value = value;
+  const legacy = sel.value === 'legacy';
+  document.getElementById('conn-rdp-legacy-note').style.display = legacy ? '' : 'none';
+  document.getElementById('group-rdp-cert').style.display = legacy ? 'none' : '';
+}
+
 function setConnIcon(ref) {
   document.getElementById('conn-icon').value = ref || '';
   const preview = document.getElementById('conn-icon-preview');
@@ -1847,6 +1862,7 @@ function openAddConnectionModal() {
 
   const ignoreCertEl = document.getElementById('conn-rdp-ignore-cert');
   if (ignoreCertEl) ignoreCertEl.value = 'true';
+  setRdpSecurity('auto');
   const domainEl = document.getElementById('conn-rdp-domain');
   if (domainEl) domainEl.value = '';
   const kbdEl = document.getElementById('conn-rdp-keyboard-layout');
@@ -1914,6 +1930,7 @@ function openEditConnectionModal(id) {
 
   const ignoreCertEl = document.getElementById('conn-rdp-ignore-cert');
   if (ignoreCertEl) ignoreCertEl.value = (settings.ignore_cert !== false) ? 'true' : 'false';
+  setRdpSecurity(settings.rdp_security === 'legacy' ? 'legacy' : 'auto');
   const domainEl = document.getElementById('conn-rdp-domain');
   if (domainEl) domainEl.value = settings.domain || '';
   const editKbdEl = document.getElementById('conn-rdp-keyboard-layout');
@@ -2216,6 +2233,8 @@ async function handleSaveConnection(e) {
   const connSettings = {
     ssh_certificate: document.getElementById('conn-ssh-certificate') ? document.getElementById('conn-ssh-certificate').value.trim() || null : null,
     ignore_cert: document.getElementById('conn-rdp-ignore-cert') ? document.getElementById('conn-rdp-ignore-cert').value === 'true' : true,
+    // Legacy RDP (#42): the old security of Windows XP and Server 2003.
+    rdp_security: document.getElementById('conn-protocol').value === 'rdp' && document.getElementById('conn-rdp-security')?.value === 'legacy' ? 'legacy' : null,
     domain: document.getElementById('conn-rdp-domain') ? document.getElementById('conn-rdp-domain').value.trim() || null : null,
     keyboard_layout: document.getElementById('conn-rdp-keyboard-layout') ? document.getElementById('conn-rdp-keyboard-layout').value : 'auto',
     network: document.getElementById('conn-network')?.value === 'lan' ? 'lan' : 'internet',
@@ -6322,7 +6341,7 @@ async function loadAdminConnections() {
       <tr>
         <td class="conn-pick-cell"><input type="checkbox" class="conn-pick" value="${escapeHtml(c.id)}" ${connPicked.has(c.id) ? 'checked' : ''} aria-label="Select ${escapeHtml(c.name)}" /></td>
         <td><span style="display:inline-flex;align-items:center;gap:8px;">${connIconHtml(c.icon, c.protocol, 'conn-icon-sm')}<strong>${escapeHtml(c.name)}</strong></span></td>
-        <td><span class="pane-protocol-badge">${PROTOCOL_LABELS[c.protocol] || c.protocol.toUpperCase()}</span> <code>${c.protocol === 'local_pty' ? 'Remote server' : `${escapeHtml(c.host)}:${c.port}`}</code></td>
+        <td><span class="pane-protocol-badge">${PROTOCOL_LABELS[c.protocol] || c.protocol.toUpperCase()}</span>${connIsLegacy(c) ? ' <span class="legacy-badge" title="Legacy RDP: the old RC4 security of Windows XP / Server 2003">Legacy</span>' : ''} <code>${c.protocol === 'local_pty' ? 'Remote server' : `${escapeHtml(c.host)}:${c.port}`}</code></td>
         <td class="nowrap">${c.is_global ? '<span class="text-danger" style="font-weight:700;">Global</span>' : 'Private'}</td>
         <td>${c.owner_name ? escapeHtml(c.owner_name) : '—'}</td>
         <td class="text-sm">${accessSummaryHtml(c)}</td>

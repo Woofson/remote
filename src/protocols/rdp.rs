@@ -48,13 +48,16 @@ pub struct RdpConnectionParams {
     /// Single app (#11): program started instead of the desktop, and its starting folder.
     pub app_program: Option<String>,
     pub app_folder: Option<String>,
+    /// Legacy RDP (#42): the old RC4 security of Windows XP and Server 2003 (no TLS, no NLA).
+    pub legacy_security: bool,
 }
 
 /// Binary packet type for audio sent to the browser: `[0x10, PCM s16le stereo 44.1 kHz ...]`.
 const AUDIO_PACKET: u8 = 0x10;
 
 /// The one audio format offered to the server. Windows always offers it; offering a single
-/// format keeps the server's format numbers unambiguous.
+/// format keeps the server's format numbers unambiguous. (Windows XP and Server 2003 use
+/// their own channel, `rdp_legacy_sound`.)
 const WEB_AUDIO_FORMATS: [AudioFormat; 1] = [AudioFormat {
     format: WaveFormat::PCM,
     n_channels: 2,
@@ -281,6 +284,18 @@ fn format_connector_error(err: &ironrdp_connector::ConnectorError, username: &st
     while let Some(src) = curr {
         details.push(format!("Caused by: {}", src));
         curr = src.source();
+    }
+
+    // Legacy RDP (#42): say plainly what an old Windows machine needs.
+    let all = details.join("; ");
+    if all.contains("server selected STANDARD_RDP_SECURITY") || all.contains("standard RDP security") {
+        return "This machine only offers the old Remote Desktop security of Windows XP or Server 2003. \
+                Edit the connection and set Security to Legacy (only on a trusted network)."
+            .to_string();
+    }
+    if let Some(at) = all.find("Legacy RDP: ") {
+        let msg = &all[at + "Legacy RDP: ".len()..];
+        return format!("Legacy RDP: {}", msg.split(';').next().unwrap_or(msg).trim());
     }
 
     if details.is_empty() {
@@ -571,8 +586,11 @@ pub async fn handle_rdp_session(socket: WebSocket, params: RdpConnectionParams) 
         .with_desktop_width(params.width.max(640))
         .with_desktop_height(params.height.max(480))
         .with_color_depth(if params.color_depth == 16 { 16 } else { 32 })
-        .with_credssp(true)
+        .with_credssp(!params.legacy_security)
         .with_tls(true)
+        .with_legacy_security(params.legacy_security)
+        // Without NLA the password only signs in when the client asks for automatic sign-in.
+        .with_autologon(params.legacy_security && !password.is_empty())
         .with_pointer_software_rendering(true)
         // No bulk compression: Windows keeps its compression history across the
         // Deactivation-Reactivation that follows every resize, but the RDP library rebuilds
@@ -625,13 +643,23 @@ pub async fn handle_rdp_session(socket: WebSocket, params: RdpConnectionParams) 
     if params.enable_audio {
         info!("RDP Gateway: audio playback enabled, forwarding sound to the browser");
         let audio_tx = ws_out_tx.clone();
-        config_builder = config_builder
-            .with_external_audio(true)
-            .with_static_channel(move |_ps| {
+        config_builder = config_builder.with_external_audio(true);
+        if params.legacy_security {
+            // Windows XP / Server 2003 send sound in the older form the library cannot read.
+            let out: super::rdp_legacy_sound::SoundOut = Arc::new(move |pcm: Vec<u8>| {
+                let mut pkt = Vec::with_capacity(1 + pcm.len());
+                pkt.push(AUDIO_PACKET);
+                pkt.extend_from_slice(&pcm);
+                let _ = audio_tx.try_send(Message::Binary(pkt));
+            });
+            config_builder = config_builder.with_static_channel(move |_ps| Some(super::rdp_legacy_sound::LegacySound::new(out.clone())));
+        } else {
+            config_builder = config_builder.with_static_channel(move |_ps| {
                 Some(ironrdp_rdpsnd::client::Rdpsnd::new(Box::new(WebAudioBackend {
                     ws_tx: audio_tx.clone(),
                 })))
             });
+        }
     } else if !params.drives.is_empty() || params.printer.is_some() {
         // Windows only starts the RDPDR channel when the client also advertises RDPSND
         // (MS-RDPEFS, Appendix A). Register a silent RDPSND channel that offers no audio
@@ -1104,6 +1132,7 @@ async fn process_and_send_frame(
     // Process output events from the IronRDP client
     let output_loop = async move {
         let mut ended_normally = false;
+        let mut deliver_before_close = false;
         let mut initial_size_sent = false;
         let mut current_w = 0u16;
         let mut current_h = 0u16;
@@ -1159,6 +1188,8 @@ async fn process_and_send_frame(
                             .to_string(),
                         ))
                         .await;
+                    // Let the explanation reach the browser before the connection is torn down.
+                    deliver_before_close = true;
                     break;
                 }
                 RdpOutputEvent::Terminated(reason) => {
@@ -1204,14 +1235,17 @@ async fn process_and_send_frame(
                 _ => {}
             }
         }
-        ended_normally
+        (ended_normally, deliver_before_close)
     };
 
-    let ended_normally = output_loop.await;
+    let (ended_normally, deliver_before_close) = output_loop.await;
 
     // Let the "ended" notice and the close reach the browser before tearing down.
     if ended_normally {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(2), &mut ws_writer_task).await;
+    } else if deliver_before_close {
+        // The writer only stops at a close: wait briefly for the queued error to go out.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     }
 
     is_running.store(false, Ordering::Relaxed);

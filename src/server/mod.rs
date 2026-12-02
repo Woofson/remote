@@ -1575,6 +1575,7 @@ pub async fn api_create_connection(
     })?;
 
     apply_connection_recording(&state, &claims, &record.id, &record.name, payload.record_sessions)?;
+    log_legacy_rdp(&state, &claims, &record, false);
 
     Ok(Json(json!({ "id": id, "message": "Connection created successfully" })))
 }
@@ -1699,6 +1700,7 @@ pub async fn api_update_connection(
     // Access rules stay with the owner and admins; editors by assignment change details only.
     let may_change_rules = is_admin || is_owner;
 
+    let was_legacy = is_legacy_rdp(&record.protocol, &record.settings_json);
     record.name = payload.name;
     record.protocol = payload.protocol;
     record.host = payload.host;
@@ -1772,6 +1774,7 @@ pub async fn api_update_connection(
     })?;
 
     apply_connection_recording(&state, &claims, &record.id, &record.name, payload.record_sessions)?;
+    log_legacy_rdp(&state, &claims, &record, was_legacy);
 
     Ok(Json(json!({ "message": "Connection updated" })))
 }
@@ -1872,6 +1875,31 @@ fn session_drives(state: &AppState, user: &User) -> Vec<crate::protocols::rdp_dr
 }
 
 // ================= Connection Icons =================
+
+/// Legacy RDP (#42): the connection uses the old RC4 security of Windows XP / Server 2003.
+fn is_legacy_rdp(protocol: &str, settings_json: &str) -> bool {
+    protocol == "rdp"
+        && serde_json::from_str::<Value>(settings_json)
+            .ok()
+            .and_then(|s| s.get("rdp_security").and_then(|v| v.as_str()).map(|v| v == "legacy"))
+            .unwrap_or(false)
+}
+
+/// Switching a connection to the weak legacy security is worth a line in the activity log.
+fn log_legacy_rdp(state: &AppState, claims: &Claims, record: &ConnectionRecord, was_legacy: bool) {
+    let now = is_legacy_rdp(&record.protocol, &record.settings_json);
+    if now != was_legacy {
+        state.db.log_audit(
+            Some(&claims.sub),
+            &claims.username,
+            if now { "LEGACY_RDP_ON" } else { "LEGACY_RDP_OFF" },
+            Some(&record.id),
+            Some(&record.name),
+            Some(if now { "Security set to Legacy (RC4, Windows XP / Server 2003)" } else { "Security set back to Automatic" }),
+            None,
+        );
+    }
+}
 
 /// Only `selfhst:<slug>` / `upload:<hash>` may be stored as a connection icon. Anything
 /// else (such as an icon name from before the icon library) is stored as no icon, so the
@@ -3132,8 +3160,11 @@ pub async fn ws_tunnel_handler(
                 let mut keyboard_layout = None;
                 let mut app_program = None;
                 let mut app_folder = None;
+                let mut legacy_security = false;
 
                 if let Ok(settings) = serde_json::from_str::<serde_json::Value>(&conn_rec.settings_json) {
+                    // Legacy RDP (#42): the old security of Windows XP and Server 2003.
+                    legacy_security = settings.get("rdp_security").and_then(|v| v.as_str()) == Some("legacy");
                     if let Some(ic) = settings.get("ignore_cert").and_then(|v| v.as_bool()) {
                         ignore_cert = ic;
                     }
@@ -3199,6 +3230,7 @@ pub async fn ws_tunnel_handler(
                 let init_h = query.height.unwrap_or(1080).clamp(480, 2160);
 
                 let params = RdpConnectionParams {
+                    legacy_security,
                     host: conn_rec.host,
                     port: conn_rec.port,
                     username: conn_rec.username,

@@ -220,6 +220,10 @@ pub struct ChannelConfig {
     /// Remote addition (#11): told how many app windows are minimised (there is no taskbar
     /// to bring them back, so the browser offers a button).
     pub remote_app_minimized: Option<MinimizedHook>,
+
+    /// Remote addition (#42): Legacy RDP, the old RC4 security of Windows XP and Server 2003
+    /// (no TLS, no NLA). See `legacy_security`.
+    pub legacy_security: bool,
 }
 
 /// Called with the number of minimised RemoteApp windows whenever it changes.
@@ -256,6 +260,7 @@ impl Default for ChannelConfig {
             audio_capture: false,
             remote_app: false,
             remote_app_minimized: None,
+            legacy_security: false,
         }
     }
 }
@@ -972,6 +977,13 @@ impl ConfigBuilder {
     #[must_use]
     pub fn with_remote_app(mut self, enabled: bool) -> Self {
         self.channels.remote_app = enabled;
+        self
+    }
+
+    /// Remote addition (#42): connect with the old RDP security (Windows XP, Server 2003).
+    #[must_use]
+    pub fn with_legacy_security(mut self, enabled: bool) -> Self {
+        self.channels.legacy_security = enabled;
         self
     }
 

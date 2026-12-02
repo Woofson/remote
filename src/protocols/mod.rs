@@ -12,6 +12,7 @@ pub mod rdp_drive;
 pub mod rdp_mic;
 pub mod rdp_print;
 pub mod rdp_remote_app;
+pub mod rdp_legacy_sound;
 
 use serde::{Deserialize, Serialize};
 

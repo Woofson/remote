@@ -61,6 +61,32 @@ the engine is carried inside the `remoted` crate instead.
     Client Execute, Execute Result) is Remote code in `src/protocols/rdp_remote_app.rs`,
     attached with `with_static_channel`. Windows moves and sizes windows itself
     (the client status does not allow local move/size).
+  - `ConfigBuilder::with_legacy_security(true)` connects with the old Standard RDP
+    Security of Windows XP and Server 2003 (#42), which the connector refuses on
+    purpose. `legacy_security.rs` wraps the TCP stream instead of TLS and translates
+    without touching the library: it asks for the old security in the Connection
+    Request and shows the library "TLS selected" in the Confirm (the caller skips
+    the TLS step); it re-encodes the Connect Initial with the RC4 key sizes, no
+    message channel and no newer core fields (XP drops the connection on them), and
+    reads the server random and certificate from the Connect Response before showing
+    the library "no encryption"; it sends the Security Exchange PDU in front of the
+    Client Info PDU, derives the session keys (MS-RDPBCGR 5.3.5), then signs and
+    RC4-encrypts every slow-path and fast-path PDU (and decrypts and strips them on
+    the way in), renewing the keys every 4096 packets. It also expands XP's bare
+    4-byte Deactivate All into the full PDU the library reads, and fixes drive
+    redirection for servers before RDPDR 1.12: the Client Announce Reply gets the
+    server's version and a client-chosen ID (the library echoes the server's
+    placeholder, which XP ignores), and drives get their real DOS name instead of
+    "ignored". NLA is off and automatic sign-in on for these connections. Tests play
+    the server side.
+  - Sound from these servers: `ironrdp-rdpsnd` only handles the Wave2 PDU of RDPSND
+    8, so legacy connections use Remote's own channel in `src/protocols/rdp_legacy_sound.rs`
+    (PCM 16-bit stereo 22.05 kHz, Wave Info + Wave PDU, doubled to 44.1 kHz for the
+    browser).
+  - `bitmap_stride.rs` crops bitmap tiles whose stored width (rounded up to four
+    pixels by XP and Server 2003) is wider than their rectangle before the frame
+    reaches `ironrdp-session`, which decodes at the stored width but draws at the
+    rectangle's (diagonal stripes). Worth reporting upstream.
 
 Known upstream issue: during the Deactivation-Reactivation Sequence (Windows runs
 one after every resize) `active_session` rebuilds the fast-path processor with

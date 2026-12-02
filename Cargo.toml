@@ -59,6 +59,9 @@ hex = "0.4"
 sha2 = "0.10"
 aes-gcm = "0.10"
 getrandom = "0.2"
+# Legacy RDP (#42): MD5 for the old RDP security keys, big numbers for its RSA step.
+md-5 = "0.10"
+num-bigint = "0.4"
 # Two-factor authentication (TOTP): HMAC-SHA1 codes, base32 secrets, QR code for setup
 hmac = "0.13"
 sha1 = "0.11"

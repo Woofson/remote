@@ -450,11 +450,50 @@ async fn connect_direct(
     let client_addr = stream
         .local_addr()
         .map_err(|e| ironrdp_connector::custom_err!("get socket local address", e))?;
-    let framed = ironrdp_tokio::TokioFramed::new(stream);
-
     let connector = build_connector(config, client_addr, input_sender, cliprdr_factory);
 
+    if config.channels.legacy_security {
+        return legacy_handshake_and_finalize(stream, connector, config).await;
+    }
+
+    let framed = ironrdp_tokio::TokioFramed::new(stream);
     tls_handshake_and_finalize(framed, connector, config).await
+}
+
+/// Remote addition (#42): Legacy RDP. The stream translates the old RC4 security of
+/// Windows XP and Server 2003, so the library sees a session without TLS and NLA.
+async fn legacy_handshake_and_finalize(
+    stream: TcpStream,
+    mut connector: ironrdp_connector::ClientConnector,
+    config: &Config,
+) -> ConnectorResult<(ConnectionResult, UpgradedFramed)> {
+    let legacy = super::legacy_security::LegacySecurity::new(stream);
+    let mut framed = ironrdp_tokio::TokioFramed::new(legacy);
+    let should_upgrade = ironrdp_tokio::connect_begin(&mut framed, &mut connector).await?;
+    let (legacy, leftover_bytes) = framed.into_inner();
+    // No TLS: the old security starts after the basic settings, inside the stream.
+    let upgraded = ironrdp_tokio::mark_as_upgraded(should_upgrade, &mut connector);
+
+    let mut add_flags = 0;
+    if config.channels.audio_capture {
+        add_flags |= super::audio_capture::INFO_AUDIOCAPTURE;
+    }
+    let stream = super::audio_capture::AudioCaptureFlag::with_options(legacy, add_flags, false);
+    let erased_stream: Box<dyn AsyncReadWrite + Unpin + Send + Sync> = Box::new(stream);
+    let mut upgraded_framed = ironrdp_tokio::TokioFramed::new_with_leftover(erased_stream, leftover_bytes);
+
+    let connection_result = ironrdp_tokio::connect_finalize(
+        upgraded,
+        connector,
+        &mut upgraded_framed,
+        &mut ReqwestNetworkClient::new(),
+        (&config.destination).into(),
+        Vec::new(), // no server public key: NLA is off with the old security
+        config.kerberos_config.clone(),
+    )
+    .await?;
+
+    Ok((connection_result, upgraded_framed))
 }
 
 /// RDS gateway TCP → gateway auth → TLS connection.
@@ -795,6 +834,9 @@ async fn active_session(
     let mut fake_events_interval =
         fake_events_interval.map(|interval| tokio::time::interval(core::cmp::max(interval, Duration::from_secs(1))));
 
+    // Remote addition (#42): bitmap tiles stored wider than they are drawn (XP, Server 2003).
+    let mut stride = super::bitmap_stride::BitmapStride::default();
+
     let disconnect_reason = 'outer: loop {
         let mut windows_changed = false;
         let mut outputs = tokio::select! {
@@ -804,7 +846,22 @@ async fn active_session(
                 if let Some(tracker) = windows.as_mut() {
                     windows_changed = action == ironrdp_pdu::Action::FastPath && tracker.feed(&payload);
                 }
-                active_stage.process(&mut image, action, &payload)?
+                match (action == ironrdp_pdu::Action::FastPath).then(|| stride.fix(&payload)).flatten() {
+                    Some(frames) => {
+                        let mut outs = Vec::new();
+                        for f in frames {
+                            outs.extend(active_stage.process(&mut image, action, &f)?);
+                        }
+                        outs
+                    }
+                    None => match active_stage.process(&mut image, action, &payload) {
+                        Ok(o) => o,
+                        Err(e) => {
+                            debug!(?action, len = payload.len(), head = %hex::encode(&payload[..payload.len().min(96)]), "Frame the session could not read");
+                            return Err(e);
+                        }
+                    },
+                }
             }
             input_event = input_event_receiver.recv() => {
                 let input_event = input_event.ok_or_else(|| ironrdp_session::general_err!("GUI is stopped"))?;
