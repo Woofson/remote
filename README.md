@@ -24,6 +24,10 @@ It is a single Rust program with the web interface built in and an embedded SQLi
 | ![Home page with pinned, desktop, app and terminal tiles](assets/screenshots/home.webp) | ![A single Windows app (Notepad) without the desktop around it](assets/screenshots/single-app.webp) |
 | **Connections** | **Themes** |
 | ![Connections list with icons, tags and assignments](assets/screenshots/connections.webp) | ![Theme picker in Settings](assets/screenshots/themes.webp) |
+| **Who has access** | **Assign many at once** |
+| ![Admin connections page with a Who has access column showing users and groups](assets/screenshots/who-has-access.webp) | ![Assign connections dialog: give or remove access for users and groups on the ticked connections](assets/screenshots/assign.webp) |
+| **Connections for a user** | **Import connections** |
+| ![Connections for one user: tick connections and permissions, with access through groups shown](assets/screenshots/user-access.webp) | ![Import dialog listing new connections and ones that are already there](assets/screenshots/import.webp) |
 | **Two-factor setup** | **Admin security settings** |
 | ![Two-factor authentication setup with QR code](assets/screenshots/two-factor.webp) | ![Admin security page: 2FA requirements, login lifetime, idle timeout](assets/screenshots/security.webp) |
 
