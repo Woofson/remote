@@ -57,7 +57,7 @@ Press **+** in the connections list.
 | Old network gear | Telnet | 23 | Not encrypted; use only on a trusted network. |
 | The Remote server itself | Local shell | | Already there as "Local Host Terminal" for admins. In Docker it opens a shell inside the container. |
 
-Fill in the host and login, press **Test connection** to check that the machine answers, and save. Then press **Connect**. Saved passwords are stored encrypted. For a similar machine, the **Duplicate** button in the connections list makes a copy with the same settings and saved login and opens it for editing (the copy starts without assignments).
+Fill in the host and login, press **Test connection** to check that the machine answers, and save. Then press **Connect**. In the Connections window you can also just start typing: the best match lights up and Enter opens it (the arrow keys pick another). Saved passwords are stored encrypted. For a similar machine, the **Duplicate** button in the connections list makes a copy with the same settings and saved login and opens it for editing (the copy starts without assignments).
 
 After sign-in, the **Home page** shows every connection you may use as a tile: click one to open it. The house button in the header brings Home back. The small buttons at the top right of the Home page:
 

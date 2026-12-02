@@ -1497,6 +1497,12 @@ async function loadConnections() {
 function openConnectionsModal() {
   document.getElementById('connections-modal').style.display = 'flex';
   renderConnectionsTable();
+  // Keys go to the window, so typing starts a search (not into a session behind it).
+  if (!isTouchDevice()) {
+    const box = document.getElementById('connections-box');
+    box.tabIndex = -1;
+    setTimeout(() => box.focus({ preventScroll: true }), 0);
+  }
 }
 
 function closeConnectionsModal() {
@@ -1665,6 +1671,7 @@ function renderConnectionsTable() {
 
   if (!rows.length) {
     listEl.innerHTML = `<div class="dir-empty">${conns.length ? 'No connections match the filters.' : 'No connections yet. Use the + button to add one.'}</div>`;
+    dirHit = null;
     return;
   }
 
@@ -1704,7 +1711,75 @@ function renderConnectionsTable() {
         </div>`;
     })
     .join('');
+  // Type to find: the best match is highlighted, Enter connects to it.
+  if (q) {
+    const usable = rows.filter((c) => (c.user_permissions || {}).can_connect !== false);
+    const best = usable.find((c) => c.name.toLowerCase().startsWith(q)) || usable[0];
+    setDirHit(best ? best.id : null);
+  } else {
+    setDirHit(null);
+  }
 }
+
+/** The connection Enter opens while typing in the Connections window. */
+let dirHit = null;
+
+function setDirHit(id) {
+  dirHit = id;
+  document.querySelectorAll('#connections-list .dir-row').forEach((row) => {
+    const on = row.dataset.id === id;
+    row.classList.toggle('dir-hit', on);
+    if (on) row.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+/** Arrow keys: move the highlight to the next or previous connection that can be opened. */
+function moveDirHit(step) {
+  const rows = [...document.querySelectorAll('#connections-list .dir-row')]
+    .filter((r) => !r.querySelector('[data-dir-action="connect"]')?.disabled);
+  if (!rows.length) return;
+  const i = rows.findIndex((r) => r.dataset.id === dirHit);
+  const next = i < 0 ? (step > 0 ? 0 : rows.length - 1) : Math.min(rows.length - 1, Math.max(0, i + step));
+  setDirHit(rows[next].dataset.id);
+}
+
+/** Empty the search text (filters stay), for the first Esc. */
+function clearDirText() {
+  const input = document.getElementById('connections-search-input');
+  if (input) input.value = '';
+  state.connectionSearch = '';
+  renderConnectionsTable();
+  if (!isTouchDevice()) document.getElementById('connections-box')?.focus({ preventScroll: true });
+}
+
+// Typing in the Connections window searches; arrows move the highlight; Enter connects.
+window.addEventListener('keydown', (e) => {
+  const modal = document.getElementById('connections-modal');
+  if (!modal || topEscLayer() !== modal || e.ctrlKey || e.metaKey || e.altKey) return;
+  const input = document.getElementById('connections-search-input');
+  const t = e.target;
+  const inSearch = t === input;
+  const inOtherField = !inSearch && t && t.closest && t.closest('input, select, textarea, [contenteditable="true"]');
+  if (inOtherField) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (!state.connectionSearch && !dirHit) return;
+    e.preventDefault();
+    e.stopPropagation();
+    moveDirHit(e.key === 'ArrowDown' ? 1 : -1);
+  } else if (e.key === 'Enter') {
+    if (!dirHit || (!inSearch && t && t.closest && t.closest('button, a'))) return;
+    e.preventDefault();
+    e.stopPropagation();
+    connectToTarget(dirHit);
+  } else if (!inSearch && (e.key.length === 1 && e.key !== ' ' || (e.key === 'Backspace' && state.connectionSearch))) {
+    e.preventDefault();
+    e.stopPropagation();
+    toggleDirSearch(true);
+    input.value = e.key === 'Backspace' ? input.value.slice(0, -1) : input.value + e.key;
+    onSearchConnections(input.value);
+    input.focus();
+  }
+}, true);
 
 function switchConnTab(tab) {
   document.querySelectorAll('.conn-tab').forEach((b) => b.classList.toggle('active', b.dataset.connTab === tab));
@@ -10684,7 +10759,7 @@ const ESC_LAYERS = {
   'home-customize': { close: (o) => o.querySelector('[data-hc-cancel]')?.click(), guard: true },
   'tile-edit': { close: (o) => o.querySelector('#tile-edit-cancel')?.click(), guard: true },
   'icon-picker': { close: () => closeIconPicker() },
-  'connections-modal': { close: () => closeConnectionsModal() },
+  'connections-modal': { close: () => (state.connectionSearch ? clearDirText() : closeConnectionsModal()) },
   'admin-panel': { close: () => closeAdminPanel() },
   'settings-panel': { close: () => closePersonalSettings() },
   'help-modal': { close: () => closeHelpModal() },

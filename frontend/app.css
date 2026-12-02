@@ -5073,3 +5073,13 @@ html.touch-ui .remote-pane.maximized-pane:has(> .pane-body > .pane-tab-body.has-
 .access-chip.more { font-weight: 700; }
 .panel-content .data-table td.nowrap { white-space: nowrap; overflow-wrap: normal; }
 .access-cell { max-width: 220px; }
+
+/* Type to find in the Connections window: the connection Enter opens */
+.dir-row.dir-hit {
+  border-color: var(--woofson-accent);
+  background: color-mix(in srgb, var(--woofson-accent) 10%, var(--woofson-bg-void));
+}
+.dir-row.dir-hit [data-dir-action="connect"] {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--woofson-accent) 40%, transparent), 0 0 14px color-mix(in srgb, var(--woofson-accent) 55%, transparent);
+}
+#connections-box:focus { outline: none; }
