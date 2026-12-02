@@ -6,7 +6,15 @@ All notable changes to Remote are documented here. The project follows [Semantic
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-02
+
+### Upgrading from 0.27.0
+- Nothing to do. New settings are created automatically; nothing changes for anyone until they use the new options.
+- Reload open browser tabs once (Ctrl+F5).
+- Windows XP or Server 2003 machines: edit their connections and set Security to *Legacy* (General tab). Only on a trusted network.
+
 ### Added
+- **Groups on the Home page** (#43): make your own groups with a name and an icon, rename the built-in Desktops, Apps and Terminals and give them icons, order the groups, and put tiles in any group (a tile's Edit, or drag it onto another group). Admins arrange them for everyone; users who may customise can make their own. Empty groups are hidden.
 - **Legacy RDP** (#42): connect to Windows XP and Server 2003, which only offer the old Remote Desktop security. Per connection: Security *Legacy* in the editor (General tab), with a warning that its RC4 encryption is weak and meant for trusted networks; admins see a Legacy label in Admin > Connections and the switch is written to the activity log. Signs in with the saved password; picture, keyboard, mouse, clipboard, sound and the Files / Shared drives work (tested on Windows XP). A machine that needs it while set to Automatic now says so plainly.
 - **Type to find in the Connections window**: just start typing; the list narrows, the best match (name starting with what you typed first) is highlighted with a glowing Connect button, Enter opens it and the arrow keys pick another. The first Esc clears the search, the next closes the window.
 
@@ -15,6 +23,7 @@ All notable changes to Remote are documented here. The project follows [Semantic
 - **Esc closes one window at a time**: only the window on top closes (the Admin panel or connections list under the connection editor stays open). A window with a form (connection editor, user, Customise Home, change tile, group members, access, export and import) asks "Discard your changes?" when something was changed and not saved; Enter or Esc keeps editing. Holding Esc down closes one window, not the whole stack.
 
 ### Fixed
+- Triple pane layout: pane 1 is on the left at full height again with panes 2 and 3 stacked on the right (since the Home page the panes were shifted one place, leaving a hole) (#43).
 - Why an RDP connection failed (wrong password, security mismatch) now shows under "Session Disconnected"; the explanation used to be dropped before it reached the browser.
 - Pictures from older Windows (XP, Server 2003) no longer slide into diagonal stripes: tiles stored wider than they are drawn are cropped first.
 

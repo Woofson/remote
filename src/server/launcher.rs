@@ -36,6 +36,65 @@ fn valid_url(u: &str) -> bool {
         && !u.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '(' | ')' | '\\' | '<' | '>'))
 }
 
+/// Longest group name on the Home page (#43).
+const MAX_GROUP_NAME: usize = 40;
+const MAX_GROUPS: usize = 40;
+/// The built-in groups; tiles land in them by type unless put somewhere else.
+const BUILTIN_GROUPS: [&str; 3] = ["desktops", "apps", "terminals"];
+
+fn valid_group_key(k: &str) -> bool {
+    BUILTIN_GROUPS.contains(&k)
+        || k.strip_prefix("g-").is_some_and(|r| !r.is_empty() && r.len() <= 16 && r.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
+}
+
+/// Home page groups (#43), in order: `[{key, name?, icon?}]`. Built-in groups may get a
+/// name and icon; own groups (`g-…`) need a name. Unknown keys, duplicates and unsafe
+/// icons are dropped. `Null` when there is nothing to keep (the default groups apply).
+pub fn clean_groups(v: Option<&Value>) -> Value {
+    let Some(list) = v.and_then(|x| x.as_array()) else { return Value::Null };
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for g in list.iter().take(MAX_GROUPS) {
+        let Some(key) = g.get("key").and_then(|x| x.as_str()).filter(|k| valid_group_key(k)) else { continue };
+        if !seen.insert(key.to_string()) {
+            continue;
+        }
+        let mut item = serde_json::Map::new();
+        item.insert("key".into(), json!(key));
+        let name: String = g.get("name").and_then(|x| x.as_str()).unwrap_or("").chars().filter(|c| !c.is_control()).take(MAX_GROUP_NAME).collect();
+        let name = name.trim();
+        if !name.is_empty() {
+            item.insert("name".into(), json!(name));
+        } else if key.starts_with("g-") {
+            item.insert("name".into(), json!("Group"));
+        }
+        if let Some(icon) = g.get("icon").and_then(|x| x.as_str()).filter(|i| crate::icons::valid_icon_ref(i)) {
+            item.insert("icon".into(), json!(icon));
+        }
+        out.push(Value::Object(item));
+    }
+    if out.is_empty() { Value::Null } else { Value::Array(out) }
+}
+
+/// Which tile goes in which group (#43): `{connection id: group key}`, only for groups
+/// that exist in `groups` (or built-in ones).
+pub fn clean_assign(v: Option<&Value>, groups: &Value) -> Value {
+    let Some(map) = v.and_then(|x| x.as_object()) else { return Value::Null };
+    let known: std::collections::HashSet<&str> = groups
+        .as_array()
+        .map(|a| a.iter().filter_map(|g| g.get("key").and_then(|k| k.as_str())).collect())
+        .unwrap_or_default();
+    let mut out = serde_json::Map::new();
+    for (id, key) in map.iter().take(MAX_IDS) {
+        let Some(key) = key.as_str() else { continue };
+        if id.is_empty() || id.len() > 100 || !(BUILTIN_GROUPS.contains(&key) || known.contains(key)) {
+            continue;
+        }
+        out.insert(id.clone(), json!(key));
+    }
+    if out.is_empty() { Value::Null } else { Value::Object(out) }
+}
+
 /// Only known values survive; anything else falls back to the default (left out).
 pub fn clean_look(v: Option<&Value>) -> Value {
     let Some(v) = v.filter(|v| v.is_object()) else { return Value::Null };
@@ -75,7 +134,9 @@ fn load(state: &AppState) -> Value {
         .flatten()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or(Value::Null);
-    json!({ "order": ids(v.get("order")), "hidden": ids(v.get("hidden")), "look": clean_look(v.get("look")) })
+    let groups = clean_groups(v.get("groups"));
+    let assign = clean_assign(v.get("assign"), &groups);
+    json!({ "order": ids(v.get("order")), "hidden": ids(v.get("hidden")), "look": clean_look(v.get("look")), "groups": groups, "assign": assign })
 }
 
 /// Everyone: the shared order, the hidden connections and the look.
@@ -88,7 +149,9 @@ pub async fn api_get_launcher(State(state): State<AppState>, headers: HeaderMap)
 pub async fn api_set_launcher(State(state): State<AppState>, headers: HeaderMap, Json(p): Json<Value>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let claims = extract_claims(&state, &headers)?;
     require_admin(&claims)?;
-    let v = json!({ "order": ids(p.get("order")), "hidden": ids(p.get("hidden")), "look": clean_look(p.get("look")) });
+    let groups = clean_groups(p.get("groups"));
+    let assign = clean_assign(p.get("assign"), &groups);
+    let v = json!({ "order": ids(p.get("order")), "hidden": ids(p.get("hidden")), "look": clean_look(p.get("look")), "groups": groups, "assign": assign });
     state
         .db
         .set_setting(LAUNCHER_KEY, &v.to_string())
@@ -188,6 +251,25 @@ pub fn sweep_backgrounds(state: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_groups_keep_only_safe_values() {
+        let groups = clean_groups(Some(&json!([
+            {"key": "g-ops", "name": "  Operations\u{7} ", "icon": "selfhst:proxmox"},
+            {"key": "desktops", "name": "Windows", "icon": "https://evil.example/x.png"},
+            {"key": "g-ops", "name": "duplicate"},
+            {"key": "../etc", "name": "bad key"},
+            {"key": "g-empty"}
+        ])));
+        let list = groups.as_array().unwrap();
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[0], json!({"key": "g-ops", "name": "Operations", "icon": "selfhst:proxmox"}));
+        assert_eq!(list[1], json!({"key": "desktops", "name": "Windows"}), "unsafe icon dropped");
+        assert_eq!(list[2]["name"], "Group", "own groups always have a name");
+        let assign = clean_assign(Some(&json!({"a": "g-ops", "b": "terminals", "c": "g-gone", "d": 5})), &groups);
+        assert_eq!(assign, json!({"a": "g-ops", "b": "terminals"}));
+        assert!(clean_groups(Some(&json!("x"))).is_null());
+    }
 
     #[test]
     fn looks_keep_only_known_values() {

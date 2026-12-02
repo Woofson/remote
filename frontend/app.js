@@ -8783,6 +8783,39 @@ const LAUNCHER_GROUPS = [
   { key: 'apps', title: 'Apps', match: isAppConnection },
   { key: 'terminals', title: 'Terminals', match: (c) => ['ssh', 'telnet', 'local_pty'].includes(c.protocol) },
 ];
+const LAUNCHER_BUILTIN = { desktops: 'Desktops', apps: 'Apps', terminals: 'Terminals' };
+
+/** The group list with the built-in groups always present (missing ones at the end). */
+function normalizeLauncherGroups(list) {
+  const out = Array.isArray(list) ? list.filter((g) => g && typeof g.key === 'string').map((g) => ({ ...g })) : [];
+  for (const k of Object.keys(LAUNCHER_BUILTIN)) if (!out.some((g) => g.key === k)) out.push({ key: k });
+  return out;
+}
+
+/** Groups (#43) in use: the draft while arranging, else the user's own, else the admins'. */
+function launcherGroupState() {
+  if (launcherDraft && launcherDraft.groups) return { groups: launcherDraft.groups, assign: launcherDraft.assign };
+  const custom = launcherArrange === 'admin' ? null : launcherCustom();
+  const src = custom && Array.isArray(custom.groups) ? custom : (state.launcher || {});
+  return { groups: normalizeLauncherGroups(src.groups), assign: src.assign && typeof src.assign === 'object' ? src.assign : {} };
+}
+
+/** The group a tile is in: where it was put, else by type. */
+function launcherGroupOf(c, gs = launcherGroupState()) {
+  const put = gs.assign[c.id];
+  if (put && gs.groups.some((g) => g.key === put)) return put;
+  return (LAUNCHER_GROUPS.find((g) => g.match(c)) || LAUNCHER_GROUPS[0]).key;
+}
+
+function launcherGroupTitle(g) {
+  return g.name || LAUNCHER_BUILTIN[g.key] || 'Group';
+}
+
+function launcherGroupIconHtml(icon) {
+  const url = iconUrl(icon);
+  return url ? `<span class="conn-icon conn-icon-sm lgroup-icon"><img src="${url}" alt=""></span>` : '';
+}
+
 let launcherArrange = false; // false, 'admin' (for everyone) or 'user' (own Home page)
 let launcherDraft = null; // { order: [...], hidden: Set, names: {}, icons: {} } while arranging
 let launcherQuery = '';
@@ -8922,7 +8955,7 @@ function launcherTile(c) {
       <div class="ltile-arrange">
         <button class="ltile-btn" data-launcher-move="-1" data-id="${id}" title="Move earlier">‹</button>
         <button class="ltile-btn" data-launcher-hide="${id}" title="${hidden ? 'Show on the Home page' : 'Hide from the Home page'}">${hidden ? 'Show' : 'Hide'}</button>
-        ${launcherArrange === 'user' ? `<button class="ltile-btn" data-launcher-edit="${id}" title="Change the title and icon">Edit</button>` : ''}
+        <button class="ltile-btn" data-launcher-edit="${id}" title="${launcherArrange === 'user' ? 'Change the title, icon and group' : 'Choose the group'}">Edit</button>
         <button class="ltile-btn" data-launcher-move="1" data-id="${id}" title="Move later">›</button>
       </div>` : '';
   return `
@@ -9208,8 +9241,8 @@ function renderLauncher() {
   document.getElementById('launcher-arrange-bar').hidden = !launcherArrange;
   document.getElementById('launcher-reset-btn').hidden = launcherArrange !== 'user';
   document.getElementById('launcher-arrange-text').textContent = launcherArrange === 'user'
-    ? 'Your own Home page: drag tiles or use ‹ › to change the order, Hide what you do not use, Edit to change a title or icon. Only you see this.'
-    : 'For everyone: drag tiles or use ‹ › to change the order; Hide removes a tile from everyone\'s Home page. People who arranged their own Home page keep their order.';
+    ? 'Your own Home page: drag tiles or use ‹ › to change the order (drag onto another group to move them there), Hide what you do not use, Edit for title, icon and group. + New group at the bottom. Only you see this.'
+    : 'For everyone: drag tiles or use ‹ › to change the order (drag onto another group to move them there); Hide removes a tile from everyone\'s Home page; Edit chooses its group. + New group at the bottom. People who arranged their own Home page keep their order.';
   const openIn = state.userPrefs?.launcher_open === 'window' && floatsAllowed() ? 'window' : 'workspace';
   const seg = document.getElementById('launcher-open-seg');
   seg.hidden = !floatsAllowed();
@@ -9231,10 +9264,15 @@ function renderLauncher() {
   const pins = launcherPins();
   const pinned = launcherArrange || q ? [] : pins.map((id) => conns.find((c) => c.id === id)).filter(Boolean);
   if (pinned.length) sections.push({ title: 'Pinned', key: 'pinned', items: pinned });
-  for (const g of LAUNCHER_GROUPS) {
-    const items = conns.filter((c) => g.match(c) && !pinned.includes(c));
-    if (items.length) sections.push({ title: g.title, key: g.key, items });
-  }
+  const gs = launcherGroupState();
+  gs.groups.forEach((g, i) => {
+    const items = conns.filter((c) => !pinned.includes(c) && launcherGroupOf(c, gs) === g.key);
+    const own = g.key.startsWith('g-');
+    // While arranging, own groups show even when empty, so tiles can be put in them.
+    if (items.length || (launcherArrange && own)) {
+      sections.push({ title: launcherGroupTitle(g), key: g.key, icon: g.icon, items, own, first: i === 0, last: i === gs.groups.length - 1 });
+    }
+  });
   if (!sections.length) {
     body.innerHTML = `<div class="launcher-empty">${q ? 'Nothing matches your search.' : (state.connections || []).length
       ? 'Nothing on your Home page yet.'
@@ -9242,8 +9280,22 @@ function renderLauncher() {
     return;
   }
   body.innerHTML = sections
-    .map((sec) => `<section class="launcher-group" data-group="${sec.key}"><h3>${sec.title}</h3><div class="launcher-grid">${sec.items.map(launcherTile).join('')}</div></section>`)
+    .map((sec) => {
+      const key = escapeHtml(sec.key);
+      const tools = launcherArrange && sec.key !== 'pinned' ? `
+        <span class="lgroup-tools">
+          <button type="button" class="ltile-btn" data-group-move="-1" data-group-key="${key}" title="Move this group up" ${sec.first ? 'disabled' : ''}>↑</button>
+          <button type="button" class="ltile-btn" data-group-move="1" data-group-key="${key}" title="Move this group down" ${sec.last ? 'disabled' : ''}>↓</button>
+          <button type="button" class="ltile-btn" data-group-edit="${key}" title="Rename this group or change its icon">Edit</button>
+          ${sec.own ? `<button type="button" class="ltile-btn" data-group-remove="${key}" title="Remove this group (its tiles go back to their usual group)">Remove</button>` : ''}
+        </span>` : '';
+      const empty = launcherArrange && !sec.items.length ? '<div class="lgroup-empty">Empty group: drag tiles here, or use Edit on a tile.</div>' : '';
+      return `<section class="launcher-group" data-group="${key}"><h3>${launcherGroupIconHtml(sec.icon)}<span>${escapeHtml(sec.title)}</span>${tools}</h3><div class="launcher-grid">${sec.items.map(launcherTile).join('')}${empty}</div></section>`;
+    })
     .join('');
+  if (launcherArrange) {
+    body.insertAdjacentHTML('beforeend', '<div class="lgroup-new"><button type="button" class="btn btn-secondary btn-sm" data-group-new="1">+ New group</button></div>');
+  }
 }
 
 function launchFromHome(id) {
@@ -9301,6 +9353,14 @@ function setupLauncher() {
     if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key !== ' ') setLauncherSearch(true);
   });
   el.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-group-move],[data-group-edit],[data-group-remove],[data-group-new]');
+    if (g && launcherDraft) {
+      if (g.dataset.groupNew) newLauncherGroup();
+      else if (g.dataset.groupEdit) editLauncherGroup(g.dataset.groupEdit);
+      else if (g.dataset.groupRemove) removeLauncherGroup(g.dataset.groupRemove);
+      else moveLauncherGroup(g.dataset.groupKey, Number(g.dataset.groupMove));
+      return;
+    }
     const t = e.target.closest('[data-launch],[data-launcher-pin],[data-launcher-power],[data-launcher-move],[data-launcher-hide],[data-launcher-edit]');
     if (!t) return;
     if (t.dataset.launch) launchFromHome(t.dataset.launch);
@@ -9331,6 +9391,10 @@ function setupLauncher() {
   });
   el.addEventListener('dragover', (e) => {
     const tile = e.target.closest('.ltile.arranging');
+    if (dragId && !tile && e.target.closest('.launcher-group[data-group]:not([data-group="pinned"])')) {
+      e.preventDefault(); // onto a group's free space: move the tile into that group
+      return;
+    }
     if (!dragId || !tile || tile.dataset.id === dragId) return;
     e.preventDefault();
     el.querySelectorAll('.drop-before').forEach((x) => x.classList.remove('drop-before'));
@@ -9338,10 +9402,13 @@ function setupLauncher() {
   });
   el.addEventListener('drop', (e) => {
     const tile = e.target.closest('.ltile.arranging');
-    if (!dragId || !tile || tile.dataset.id === dragId) return;
+    const section = e.target.closest('.launcher-group[data-group]');
+    if (!dragId || !section || section.dataset.group === 'pinned' || (tile && tile.dataset.id === dragId)) return;
     e.preventDefault();
+    putLauncherTile(dragId, section.dataset.group);
     const order = launcherConnections().map((c) => c.id).filter((id) => id !== dragId);
-    order.splice(order.indexOf(tile.dataset.id), 0, dragId);
+    if (tile) order.splice(order.indexOf(tile.dataset.id), 0, dragId);
+    else order.push(dragId);
     launcherDraft.order = order;
     renderLauncher();
   });
@@ -9362,6 +9429,11 @@ function startLauncherArrange(mode = 'admin', look = null) {
     look: { ...(look || (mode === 'user' && custom.look) || (state.launcher && state.launcher.look) || {}) },
     lookTouched: !!look,
   };
+  // Groups (#43): own ones when the user has them, else the admins'.
+  const gsrc = mode === 'user' && Array.isArray(custom.groups) ? custom : (state.launcher || {});
+  launcherDraft.groups = normalizeLauncherGroups(gsrc.groups);
+  launcherDraft.assign = { ...(gsrc.assign && typeof gsrc.assign === 'object' ? gsrc.assign : {}) };
+  launcherDraft.groupsTouched = false;
   if (mode === 'user') {
     launcherDraft.hidden = null;
     const h = new Set((state.launcher && state.launcher.hidden) || []);
@@ -9386,7 +9458,13 @@ function editLauncherTile(id) {
     <div class="modal-box ui-dialog-box" role="dialog" aria-modal="true" aria-label="Change tile">
       <div class="ui-dialog-header"><span class="modal-title">Change tile</span></div>
       <div class="ui-dialog-body">
-        <p class="ui-dialog-message">Only on your own Home page. The connection itself is called ${escapeHtml(c.name)}.</p>
+        ${launcherArrange === 'admin' ? `<p class="ui-dialog-message">The group ${escapeHtml(c.name)} is shown in, for everyone who has not arranged their own Home page.</p>` : `<p class="ui-dialog-message">Only on your own Home page. The connection itself is called ${escapeHtml(c.name)}.</p>`}
+        <label class="text-sm" for="tile-edit-group">Group</label>
+        <select id="tile-edit-group" class="form-input">
+          <option value="">Automatic (${escapeHtml(LAUNCHER_BUILTIN[(LAUNCHER_GROUPS.find((g) => g.match(c)) || LAUNCHER_GROUPS[0]).key])})</option>
+          ${launcherDraft.groups.map((g) => `<option value="${escapeHtml(g.key)}" ${launcherDraft.assign[id] === g.key ? 'selected' : ''}>${escapeHtml(launcherGroupTitle(g))}</option>`).join('')}
+        </select>
+        <div class="tile-edit-own" ${launcherArrange === 'admin' ? 'hidden' : ''}>
         <label class="text-sm" for="tile-edit-name">Title</label>
         <input type="text" id="tile-edit-name" class="form-input" maxlength="80" value="${escapeHtml(launcherDraft.names[id] || '')}" placeholder="${escapeHtml(c.name)}" />
         <div class="tile-edit-icon">
@@ -9395,6 +9473,7 @@ function editLauncherTile(id) {
           <button type="button" class="btn btn-secondary btn-sm" id="tile-edit-upload">Upload</button>
           <button type="button" class="btn btn-secondary btn-sm" id="tile-edit-default" title="Use the connection's own icon">Default</button>
           <input type="file" id="tile-edit-file" accept="image/png,image/jpeg,image/webp" hidden />
+        </div>
         </div>
       </div>
       <div class="ui-dialog-footer">
@@ -9424,10 +9503,119 @@ function editLauncherTile(id) {
     else delete launcherDraft.names[id];
     if (icon && icon !== c.icon) launcherDraft.icons[id] = icon;
     else delete launcherDraft.icons[id];
+    putLauncherTile(id, document.getElementById('tile-edit-group').value);
     close();
     renderLauncher();
   };
-  setTimeout(() => document.getElementById('tile-edit-name').focus(), 0);
+  setTimeout(() => document.getElementById(launcherArrange === 'admin' ? 'tile-edit-group' : 'tile-edit-name').focus(), 0);
+}
+
+/** Put a tile in a group ('' or its usual group = automatic). */
+function putLauncherTile(id, key) {
+  const c = (state.connections || []).find((x) => x.id === id);
+  const usual = c ? (LAUNCHER_GROUPS.find((g) => g.match(c)) || LAUNCHER_GROUPS[0]).key : '';
+  const before = launcherDraft.assign[id] || '';
+  if (!key || key === usual) delete launcherDraft.assign[id];
+  else launcherDraft.assign[id] = key;
+  if ((launcherDraft.assign[id] || '') !== before) launcherDraft.groupsTouched = true;
+}
+
+function moveLauncherGroup(key, dir) {
+  const list = launcherDraft.groups;
+  const i = list.findIndex((g) => g.key === key);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= list.length) return;
+  [list[i], list[j]] = [list[j], list[i]];
+  launcherDraft.groupsTouched = true;
+  renderLauncher();
+}
+
+async function removeLauncherGroup(key) {
+  const g = launcherDraft.groups.find((x) => x.key === key);
+  if (!g || !key.startsWith('g-')) return;
+  if (!(await uiConfirm(`Remove the group "${launcherGroupTitle(g)}"? Its tiles go back to their usual group.`, { title: 'Remove group', okText: 'Remove' }))) return;
+  launcherDraft.groups = launcherDraft.groups.filter((x) => x.key !== key);
+  for (const [id, k] of Object.entries(launcherDraft.assign)) if (k === key) delete launcherDraft.assign[id];
+  launcherDraft.groupsTouched = true;
+  renderLauncher();
+}
+
+function newLauncherGroup() {
+  const rand = Math.random().toString(36).slice(2, 10).replace(/[^a-z0-9]/g, '') || 'x';
+  const key = `g-${rand}`;
+  launcherDraft.groups.push({ key, name: 'New group' });
+  launcherDraft.groupsTouched = true;
+  renderLauncher();
+  editLauncherGroup(key, true);
+}
+
+/** Rename a group and choose its icon. `fresh`: just made (Cancel removes it again). */
+function editLauncherGroup(key, fresh = false) {
+  const g = launcherDraft.groups.find((x) => x.key === key);
+  if (!g) return;
+  document.getElementById('group-edit')?.remove();
+  let icon = g.icon || '';
+  const builtin = LAUNCHER_BUILTIN[key];
+  const overlay = document.createElement('div');
+  overlay.id = 'group-edit';
+  overlay.className = 'modal-overlay';
+  overlay.style.cssText = 'display:flex; z-index:1400;';
+  overlay.innerHTML = `
+    <div class="modal-box ui-dialog-box" role="dialog" aria-modal="true" aria-label="Group">
+      <div class="ui-dialog-header"><span class="modal-title">${fresh ? 'New group' : 'Group'}</span></div>
+      <div class="ui-dialog-body">
+        <label class="text-sm" for="group-edit-name">Name</label>
+        <input type="text" id="group-edit-name" class="form-input" maxlength="40" value="${escapeHtml(g.name || '')}" placeholder="${escapeHtml(builtin || 'Group name')}" />
+        ${builtin ? `<p class="pw-hint">Leave empty for the usual name (${escapeHtml(builtin)}).</p>` : ''}
+        <div class="tile-edit-icon">
+          <span id="group-edit-preview"></span>
+          <button type="button" class="btn btn-secondary btn-sm" id="group-edit-choose">Choose icon…</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="group-edit-upload">Upload</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="group-edit-none">No icon</button>
+          <input type="file" id="group-edit-file" accept="image/png,image/jpeg,image/webp" hidden />
+        </div>
+      </div>
+      <div class="ui-dialog-footer">
+        <button type="button" class="btn btn-secondary" id="group-edit-cancel">Cancel</button>
+        <button type="button" class="btn btn-accent" id="group-edit-ok">OK</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const preview = () => {
+    document.getElementById('group-edit-preview').innerHTML = launcherGroupIconHtml(icon) || '<span class="text-muted text-sm">No icon</span>';
+  };
+  preview();
+  const close = () => {
+    overlay.remove();
+    if (fresh) {
+      launcherDraft.groups = launcherDraft.groups.filter((x) => x.key !== key);
+      renderLauncher();
+    }
+  };
+  const changed = () => { overlay.dataset.dirty = '1'; preview(); };
+  overlay.querySelector('#group-edit-choose').onclick = () => openIconPicker((ref) => { icon = ref; changed(); }, document.getElementById('group-edit-name').value || builtin || '', icon);
+  overlay.querySelector('#group-edit-upload').onclick = () => overlay.querySelector('#group-edit-file').click();
+  overlay.querySelector('#group-edit-file').onchange = async (e) => {
+    const ref = await uploadIconFile(e.target.files && e.target.files[0]);
+    e.target.value = '';
+    if (ref) { icon = ref; changed(); }
+  };
+  overlay.querySelector('#group-edit-none').onclick = () => { icon = ''; changed(); };
+  overlay.querySelector('#group-edit-cancel').onclick = close;
+  overlay.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'group-edit-name') overlay.querySelector('#group-edit-ok').click(); });
+  overlay.querySelector('#group-edit-ok').onclick = () => {
+    const name = document.getElementById('group-edit-name').value.trim().slice(0, 40);
+    if (name && name !== builtin) g.name = name;
+    else if (builtin) delete g.name;
+    else g.name = name || 'Group';
+    if (icon) g.icon = icon;
+    else delete g.icon;
+    launcherDraft.groupsTouched = true;
+    fresh = false;
+    overlay.remove();
+    renderLauncher();
+  };
+  setTimeout(() => { const n = document.getElementById('group-edit-name'); n.focus(); n.select(); }, 0);
 }
 
 async function resetLauncherCustom() {
@@ -9450,8 +9638,9 @@ function cancelLauncherArrange() {
 function moveLauncherTile(id, dir) {
   const all = launcherConnections();
   const me = all.find((c) => c.id === id);
-  const group = LAUNCHER_GROUPS.find((g) => g.match(me));
-  const same = all.filter((c) => group.match(c)).map((c) => c.id);
+  const gs = launcherGroupState();
+  const key = launcherGroupOf(me, gs);
+  const same = all.filter((c) => launcherGroupOf(c, gs) === key).map((c) => c.id);
   const i = same.indexOf(id);
   const j = i + dir;
   if (j < 0 || j >= same.length) return;
@@ -9472,6 +9661,11 @@ async function saveLauncherArrange() {
     // Keep an own look only once the user changed it, so later changes by the admins still apply.
     const prev = launcherCustom();
     if (launcherDraft.lookTouched || (prev && prev.look)) custom.look = launcherDraft.look;
+    // Own groups only once the user changed them, so the admins' groups keep applying.
+    if (launcherDraft.groupsTouched || (prev && Array.isArray(prev.groups))) {
+      custom.groups = launcherDraft.groups;
+      custom.assign = launcherDraft.assign;
+    }
     const res = await apiFetch('api/me/preferences', { method: 'PUT', body: JSON.stringify({ launcher_custom: custom }) });
     if (!res.ok) {
       showToast(await readError(res, 'Could not save your Home page'), 'danger');
@@ -9488,7 +9682,7 @@ async function saveLauncherArrange() {
     renderLauncher();
     return;
   }
-  const body = { order: launcherDraft.order, hidden: [...launcherDraft.hidden], look: launcherDraft.look };
+  const body = { order: launcherDraft.order, hidden: [...launcherDraft.hidden], look: launcherDraft.look, groups: launcherDraft.groups, assign: launcherDraft.assign };
   const res = await apiFetch('api/admin/launcher', { method: 'PUT', body: JSON.stringify(body) });
   if (!res.ok) {
     showToast(await readError(res, 'Could not save the Home page'), 'danger');
@@ -10777,6 +10971,7 @@ const ESC_LAYERS = {
   'group-members': { close: () => closeGroupMembers(), guard: true },
   'home-customize': { close: (o) => o.querySelector('[data-hc-cancel]')?.click(), guard: true },
   'tile-edit': { close: (o) => o.querySelector('#tile-edit-cancel')?.click(), guard: true },
+  'group-edit': { close: (o) => o.querySelector('#group-edit-cancel')?.click(), guard: true },
   'icon-picker': { close: () => closeIconPicker() },
   'connections-modal': { close: () => (state.connectionSearch ? clearDirText() : closeConnectionsModal()) },
   'admin-panel': { close: () => closeAdminPanel() },

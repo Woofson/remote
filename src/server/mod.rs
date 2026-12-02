@@ -2736,6 +2736,16 @@ pub async fn api_set_preferences(
                 custom.insert("look".into(), look);
             }
         }
+        // Own groups (#43): names and icons checked like everything else on the Home page.
+        let groups = launcher::clean_groups(custom.get("groups"));
+        let assign = launcher::clean_assign(custom.get("assign"), &groups);
+        for (key, value) in [("groups", groups), ("assign", assign)] {
+            if value.is_null() {
+                custom.remove(key);
+            } else {
+                custom.insert(key.into(), value);
+            }
+        }
     }
     for (k, v) in update {
         if v.is_null() {

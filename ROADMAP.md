@@ -43,6 +43,8 @@ Day-to-day planning lives in [GitHub Issues](https://github.com/Woofson/remote/i
 - Home page: desktops, apps and terminals as tiles, arranged by admins and customised by users, with their own background and tile layout ([#10](https://github.com/Woofson/remote/issues/10)).
 - Single Windows apps through RemoteApp: one program instead of the whole desktop ([#11](https://github.com/Woofson/remote/issues/11), first step).
 - Export and import of connections between installations; assigning connections from a user or group and many at once.
+- Legacy RDP for Windows XP and Server 2003, with sound, drives and clipboard ([#42](https://github.com/Woofson/remote/issues/42)).
+- Own groups with names and icons on the Home page ([#43](https://github.com/Woofson/remote/issues/43)).
 
 ---
 

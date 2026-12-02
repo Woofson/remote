@@ -63,7 +63,7 @@ After sign-in, the **Home page** shows every connection you may use as a tile: c
 
 - **Search** (magnifier): finds a desktop, app or terminal. On a computer you can also just start typing; Esc clears the search.
 - **Open in**: the workspace or a floating window (where floating windows are allowed).
-- **Customise** (sliders): the greeting at the top (`{name}` becomes the person's name; empty for none), the background (plain, a subtle glow, or a picture: uploaded or from a web address), tile alignment and tile size, and **Arrange tiles…** for the order, hidden tiles and each tile's own title and icon. **Reset to default** goes back to the admins' Home page.
+- **Customise** (sliders): the greeting at the top (`{name}` becomes the person's name; empty for none), the background (plain, a subtle glow, or a picture: uploaded or from a web address), tile alignment and tile size, and **Arrange tiles…** for the order, hidden tiles and each tile's own title and icon, and for groups: **+ New group** (a name and an icon), Edit on a group heading to rename it or give it an icon (also Desktops, Apps and Terminals), ↑ ↓ to order the groups, and a tile's Edit (or dragging it onto another group) to choose its group. **Reset to default** goes back to the admins' Home page.
 
 Everyone can pin favourites with the star. Admins see two tabs in Customise: **My Home** and **Everyone** (the starting Home page for all who have not changed their own). The **Own Home** column in Admin > Users decides who may customise. Home opens after sign-in when nothing else is open; to start on the empty workspace instead, untick **Show Home at sign-in** in Settings > Appearance (the Home button still opens it).
 
