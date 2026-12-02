@@ -368,6 +368,13 @@ impl Database {
         let _ = conn.execute("ALTER TABLE connection_permissions ADD COLUMN can_power INTEGER NOT NULL DEFAULT 0;", []);
         // Home page (#10): users may arrange their own tiles unless an admin switches it off.
         let _ = conn.execute("ALTER TABLE users ADD COLUMN can_customize INTEGER NOT NULL DEFAULT 1;", []);
+        // Icons from before the icon library (the first local terminal had "terminal") cannot
+        // be saved back; clear them so editing that connection works. Each start, cheap.
+        let _ = conn.execute(
+            "UPDATE connections SET icon = NULL
+             WHERE icon IS NOT NULL AND icon NOT LIKE 'selfhst:%' AND icon NOT LIKE 'upload:%'",
+            [],
+        );
         conn.execute_batch(recordings::SCHEMA)?;
         conn.execute_batch(login_states::SCHEMA)?;
         conn.execute_batch(trusted_devices::SCHEMA)?;
@@ -431,7 +438,7 @@ impl Database {
             let conn_id = Uuid::new_v4().to_string();
             conn.execute(
                 "INSERT INTO connections (id, name, protocol, host, port, username, settings_json, icon, tags, created_by, created_at, updated_at)
-                 VALUES (?1, 'Local Host Terminal', 'local_pty', 'localhost', 0, 'system', '{\"shell\":\"default\"}', 'terminal', 'system,local', ?2, ?3, ?3)",
+                 VALUES (?1, 'Local Host Terminal', 'local_pty', 'localhost', 0, 'system', '{\"shell\":\"default\"}', NULL, 'system,local', ?2, ?3, ?3)",
                 params![conn_id, id, now],
             )?;
 
@@ -1294,6 +1301,85 @@ impl Database {
         Ok(id)
     }
 
+    /// Every grant held directly by one user or one group (not through group membership).
+    pub fn list_principal_permissions(&self, user_id: Option<&str>, group_id: Option<&str>) -> SqlResult<Vec<ConnectionPermission>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT cp.id, cp.connection_id, cp.user_id, cp.group_id, COALESCE(u.username, g.name),
+                    cp.can_connect, cp.can_edit, cp.can_clipboard, cp.can_transfer, cp.can_power
+             FROM connection_permissions cp
+             LEFT JOIN users u ON u.id = cp.user_id
+             LEFT JOIN groups g ON g.id = cp.group_id
+             WHERE (?1 IS NOT NULL AND cp.user_id = ?1) OR (?2 IS NOT NULL AND cp.group_id = ?2)",
+        )?;
+        let rows = stmt.query_map(params![user_id, group_id], |r| {
+            Ok(ConnectionPermission {
+                id: r.get(0)?,
+                connection_id: r.get(1)?,
+                user_id: r.get(2)?,
+                group_id: r.get(3)?,
+                name: r.get(4)?,
+                can_connect: r.get::<_, i64>(5)? != 0,
+                can_edit: r.get::<_, i64>(6)? != 0,
+                can_clipboard: r.get::<_, i64>(7)? != 0,
+                can_transfer: r.get::<_, i64>(8)? != 0,
+                can_power: r.get::<_, i64>(9)? != 0,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// Replace everything one user or one group is given, in one transaction.
+    pub fn replace_principal_permissions(
+        &self,
+        user_id: Option<&str>,
+        group_id: Option<&str>,
+        grants: &[(String, ConnectionUserPerms)],
+    ) -> SqlResult<()> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "DELETE FROM connection_permissions WHERE (?1 IS NOT NULL AND user_id = ?1) OR (?2 IS NOT NULL AND group_id = ?2)",
+            params![user_id, group_id],
+        )?;
+        for (connection_id, p) in grants {
+            insert_grant(&tx, connection_id, user_id, group_id, p)?;
+        }
+        tx.commit()
+    }
+
+    /// Give (`Some(perms)`, replacing what each pair had) or remove (`None`) access for
+    /// many connections and many users/groups at once. Returns how many pairs changed.
+    pub fn bulk_permissions(
+        &self,
+        connection_ids: &[String],
+        targets: &[(Option<String>, Option<String>)],
+        perms: Option<&ConnectionUserPerms>,
+    ) -> SqlResult<usize> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        let mut changed = 0;
+        for cid in connection_ids {
+            for (user_id, group_id) in targets {
+                // UNIQUE treats NULLs as different, so match the pair by hand.
+                let removed = tx.execute(
+                    "DELETE FROM connection_permissions WHERE connection_id = ?1
+                       AND user_id IS ?2 AND group_id IS ?3",
+                    params![cid, user_id, group_id],
+                )?;
+                match perms {
+                    Some(p) => {
+                        insert_grant(&tx, cid, user_id.as_deref(), group_id.as_deref(), p)?;
+                        changed += 1;
+                    }
+                    None => changed += removed,
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
     /// Re-encrypt saved connection passwords and keys in one transaction.
     /// Returns (converted, unreadable).
     pub fn reencrypt_connection_secrets<F>(&self, convert: F) -> SqlResult<(usize, usize)>
@@ -1460,4 +1546,30 @@ impl Database {
             params![id, session_id, user_id, filename, filesize as i64, direction, status, now],
         );
     }
+}
+
+/// Insert one grant row (inside a transaction).
+fn insert_grant(
+    tx: &rusqlite::Transaction<'_>,
+    connection_id: &str,
+    user_id: Option<&str>,
+    group_id: Option<&str>,
+    p: &ConnectionUserPerms,
+) -> SqlResult<usize> {
+    tx.execute(
+        "INSERT INTO connection_permissions
+            (id, connection_id, user_id, group_id, can_connect, can_edit, can_clipboard, can_transfer, can_power)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            Uuid::new_v4().to_string(),
+            connection_id,
+            user_id,
+            group_id,
+            p.can_connect as i64,
+            p.can_edit as i64,
+            p.can_clipboard as i64,
+            p.can_transfer as i64,
+            p.can_power as i64
+        ],
+    )
 }

@@ -42,6 +42,7 @@ mod proxy;
 mod recordings;
 mod security;
 mod share;
+mod access;
 mod transfer;
 mod vms;
 
@@ -210,6 +211,8 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/vm-states", get(vms::api_vm_states))
         .route("/api/launcher", get(launcher::api_get_launcher))
         .route("/api/admin/launcher", put(launcher::api_set_launcher))
+        .route("/api/admin/access", get(access::api_get_access).put(access::api_set_access))
+        .route("/api/admin/access/bulk", post(access::api_bulk_access))
         .route(
             "/api/admin/connections/export",
             post(transfer::api_export_connections).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
@@ -1870,13 +1873,11 @@ fn session_drives(state: &AppState, user: &User) -> Vec<crate::protocols::rdp_dr
 
 // ================= Connection Icons =================
 
-/// Only `selfhst:<slug>` / `upload:<hash>` (or nothing) may be stored as a connection icon.
+/// Only `selfhst:<slug>` / `upload:<hash>` may be stored as a connection icon. Anything
+/// else (such as an icon name from before the icon library) is stored as no icon, so the
+/// connection still saves and shows its protocol's icon.
 fn clean_icon(icon: Option<String>) -> Result<Option<String>, (StatusCode, Json<Value>)> {
-    match icon.map(|i| i.trim().to_string()).filter(|i| !i.is_empty()) {
-        None => Ok(None),
-        Some(i) if crate::icons::valid_icon_ref(&i) => Ok(Some(i)),
-        Some(_) => Err((StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid icon" })))),
-    }
+    Ok(icon.map(|i| i.trim().to_string()).filter(|i| crate::icons::valid_icon_ref(i)))
 }
 
 fn png_response(bytes: Vec<u8>) -> Response {

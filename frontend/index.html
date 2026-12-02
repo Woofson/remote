@@ -1391,8 +1391,8 @@
         </div>
         <div class="panel-layout">
           <nav class="panel-nav" id="admin-panel-nav">
-            <button type="button" class="panel-nav-btn active" data-panel-page="users" data-keywords="users groups members accounts password reset role disable enable add delete">Users &amp; Groups</button>
-            <button type="button" class="panel-nav-btn" data-panel-page="connections" data-keywords="connections global private owner assigned assignment shared local terminal scope">Connections</button>
+            <button type="button" class="panel-nav-btn active" data-panel-page="users" data-keywords="users groups members accounts password reset role disable enable add delete connections access assign">Users &amp; Groups</button>
+            <button type="button" class="panel-nav-btn" data-panel-page="connections" data-keywords="connections global private owner assigned assignment assign access who bulk permissions shared local terminal scope">Connections</button>
             <button type="button" class="panel-nav-btn" data-panel-page="activity" data-keywords="activity audit log access denied login password history">Activity Log</button>
             <button type="button" class="panel-nav-btn" data-panel-page="recordings" data-keywords="recordings recording session playback replay watch download share delete storage audit">Recordings</button>
             <button type="button" class="panel-nav-btn" data-panel-page="security" data-keywords="security two-factor 2fa totp authenticator session timeout idle lock lifetime expiry policy">Security</button>
@@ -1425,6 +1425,7 @@
             <section class="panel-page" data-page="connections">
               <div class="panel-page-header"><h3>Connections</h3></div>
               <div class="conn-io-bar">
+                <button type="button" class="btn btn-secondary btn-sm" id="conn-assign-selected" disabled title="Give or remove access to the ticked connections for users and groups">Assign selected…</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="conn-export-selected" disabled title="Save the ticked connections to a file">Export selected</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="conn-export-all" title="Save every connection to a file">Export all</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="conn-import" title="Add connections from an exported file">Import…</button>
@@ -1432,7 +1433,7 @@
               </div>
               <div id="admin-conn-warning"></div>
               <table class="data-table">
-                <thead><tr><th class="conn-pick-cell"><input type="checkbox" id="conn-pick-all" title="Select all" aria-label="Select all connections" /></th><th>Name</th><th>Target</th><th>Scope</th><th>Owner</th><th>Assigned to</th><th>Actions</th></tr></thead>
+                <thead><tr><th class="conn-pick-cell"><input type="checkbox" id="conn-pick-all" title="Select all" aria-label="Select all connections" /></th><th>Name</th><th>Target</th><th>Scope</th><th>Owner</th><th>Who has access</th><th>Actions</th></tr></thead>
                 <tbody id="admin-conn-body"></tbody>
               </table>
             </section>

@@ -95,7 +95,11 @@ Browsers only allow copying to the clipboard, the microphone in remote desktops 
 ## 6. Add people
 
 - **Admin > Users & Groups**: add users (Admin, Operator or Viewer) and groups.
-- Assign connections to users or groups in the connection editor's **Access** tab, with what they may do: connect, edit, clipboard, files, and power for virtual machines.
+- Give people connections, with what they may do there: connect, edit, clipboard, files, and power for virtual machines. Three ways, all admin only:
+  - **From a user or group**: **Connections…** next to them in Users & Groups lists every connection to tick or untick. For a user it also shows which connections they already get through a group, and which are global (everyone sees those).
+  - **Many at once**: tick connections in **Admin > Connections**, press **Assign selected…**, tick users and groups, and choose **Give access** or **Remove access**. Giving replaces what those people had on the ticked connections; everyone else keeps theirs.
+  - **From a connection**: the connection editor's **Access** tab.
+- The **Who has access** column in Admin > Connections shows the users and groups of each connection (Everyone for global ones); click it to change them.
 - Or let people sign in with accounts they already have: **single sign-on** (`[oidc]` in `config.toml`) or **LDAP / Active Directory** (Admin > Directory).
 
 ## 7. Optional extras

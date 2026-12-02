@@ -5957,6 +5957,7 @@ function renderUsersTable(users) {
           <span class="user-row-meta" title="Created">Created ${new Date(u.created_at).toLocaleDateString()}</span>
         </div>
         <div class="user-row-actions">
+          <button class="btn btn-secondary btn-sm" data-access-user="${escapeHtml(u.id)}" title="Choose the connections this user may use">Connections…</button>
           ${toggleBtn}
           ${u.auth_provider === 'local' ? `<button class="btn btn-secondary btn-sm" data-reset-user="${escapeHtml(u.id)}" data-reset-name="${escapeHtml(u.username)}" data-reset-email="${escapeHtml(u.email || '')}" title="Give this user a new password">Reset password</button>` : ''}
           ${u.two_factor ? `<button class="btn btn-secondary btn-sm" onclick="resetUserTwoFactor('${escapeHtml(u.id)}', '${escapeHtml(u.username)}')" title="Turn off two-factor authentication (lost phone)">Reset 2FA</button>
@@ -6234,9 +6235,9 @@ async function loadAdminConnections() {
         <td class="conn-pick-cell"><input type="checkbox" class="conn-pick" value="${escapeHtml(c.id)}" ${connPicked.has(c.id) ? 'checked' : ''} aria-label="Select ${escapeHtml(c.name)}" /></td>
         <td><span style="display:inline-flex;align-items:center;gap:8px;">${connIconHtml(c.icon, c.protocol, 'conn-icon-sm')}<strong>${escapeHtml(c.name)}</strong></span></td>
         <td><span class="pane-protocol-badge">${PROTOCOL_LABELS[c.protocol] || c.protocol.toUpperCase()}</span> <code>${c.protocol === 'local_pty' ? 'Remote server' : `${escapeHtml(c.host)}:${c.port}`}</code></td>
-        <td>${c.is_global ? '<span class="text-danger" style="font-weight:700;">Global</span>' : 'Private'}</td>
+        <td class="nowrap">${c.is_global ? '<span class="text-danger" style="font-weight:700;">Global</span>' : 'Private'}</td>
         <td>${c.owner_name ? escapeHtml(c.owner_name) : '—'}</td>
-        <td class="text-muted text-sm">${c.assigned_to && c.assigned_to.length ? c.assigned_to.map(escapeHtml).join(', ') : '—'}</td>
+        <td class="text-sm">${accessSummaryHtml(c)}</td>
         <td style="white-space:nowrap;">
           <button class="btn btn-secondary btn-sm" data-conn-edit="${escapeHtml(c.id)}">Edit</button>
           <button class="btn btn-secondary btn-sm" data-conn-scope="${escapeHtml(c.id)}" data-global="${c.is_global ? '1' : ''}">${c.is_global ? 'Make private' : 'Make global'}</button>
@@ -6803,6 +6804,7 @@ function renderGroups() {
           </div>
           <button class="btn btn-secondary btn-sm group-rec-btn${g.record_sessions ? ' on' : ''}" data-group-action="recording" data-group-id="${escapeHtml(g.id)}" title="${g.record_sessions ? 'Sessions of all members are recorded. Click to stop.' : 'Record the sessions of all members'}">${g.record_sessions ? 'Recording on' : 'Recording off'}</button>
           <button class="btn btn-secondary btn-sm group-dir-btn${g.directory_group ? ' on' : ''}" data-group-action="directory" data-group-id="${escapeHtml(g.id)}" title="${g.directory_group ? `Directory accounts in the directory group ${escapeHtml(g.directory_group)} are put in this group at sign-in, and taken out when they leave it. Click to change.` : 'Let this group follow a directory group (directory sign-in)'}">${g.directory_group ? `Directory: ${escapeHtml(g.directory_group)}` : 'Directory'}</button>
+          <button class="btn btn-secondary btn-sm" data-group-action="access" data-group-id="${escapeHtml(g.id)}" title="Choose the connections the members of this group may use">Connections…</button>
           <button class="btn btn-secondary btn-sm" data-group-action="members" data-group-id="${escapeHtml(g.id)}">Members</button>
           <button class="btn btn-secondary btn-sm" data-group-action="rename" data-group-id="${escapeHtml(g.id)}">Rename</button>
           <button class="btn btn-secondary btn-sm text-danger" data-group-action="delete" data-group-id="${escapeHtml(g.id)}">Delete</button>
@@ -6817,6 +6819,7 @@ document.addEventListener('click', (e) => {
   const group = state.groupsCache.find((g) => g.id === btn.dataset.groupId);
   if (!group) return;
   if (btn.dataset.groupAction === 'members') openGroupMembers(group);
+  if (btn.dataset.groupAction === 'access') openAccessFor('group', group.id);
   if (btn.dataset.groupAction === 'rename') renameGroup(group);
   if (btn.dataset.groupAction === 'delete') deleteGroup(group);
   if (btn.dataset.groupAction === 'recording') setGroupRecording(group, !group.record_sessions);
@@ -10225,6 +10228,11 @@ function updateConnPicks() {
   if (!btn) return;
   btn.disabled = connPicked.size === 0;
   btn.textContent = connPicked.size ? `Export selected (${connPicked.size})` : 'Export selected';
+  const assign = document.getElementById('conn-assign-selected');
+  if (assign) {
+    assign.disabled = connPicked.size === 0;
+    assign.textContent = connPicked.size ? `Assign selected (${connPicked.size})…` : 'Assign selected…';
+  }
   const all = document.getElementById('conn-pick-all');
   const total = document.querySelectorAll('#admin-conn-body .conn-pick').length;
   all.checked = total > 0 && connPicked.size === total;
@@ -10429,3 +10437,225 @@ async function doConnImport() {
   loadAdminConnections();
   if (typeof loadConnections === 'function') loadConnections();
 }
+
+// ================= Access: from the user's side, and many at once =================
+// The connection editor lists who has one connection. These dialogs work the other way
+// round: everything one user or group is given, and giving or removing access for many
+// ticked connections at once. They reuse the export dialog (same fixed size).
+
+const ACCESS_PERMS = [
+  ['can_connect', 'Connect', 'Open the connection'],
+  ['can_edit', 'Edit', 'Change the connection settings'],
+  ['can_clipboard', 'Clipboard', 'Copy and paste (within what the connection allows)'],
+  ['can_transfer', 'Files', 'Move files (within what the connection allows)'],
+  ['can_power', 'Power', 'Start, shut down, reboot and force stop the linked virtual machine'],
+];
+const ACCESS_DEFAULT = { can_connect: true, can_edit: false, can_clipboard: true, can_transfer: true, can_power: false };
+
+function accessPermsHtml(perms, cls = '') {
+  return `<div class="access-perms ${cls}">${ACCESS_PERMS.map(([k, label, title]) =>
+    `<label class="pw-check" title="${escapeHtml(title)}"><input type="checkbox" data-perm="${k}" ${perms[k] ? 'checked' : ''}/>${label}</label>`).join('')}</div>`;
+}
+
+function accessPermsFrom(el) {
+  const p = {};
+  el.querySelectorAll('[data-perm]').forEach((box) => { p[box.dataset.perm] = box.checked; });
+  return p;
+}
+
+function accessTarget(c) {
+  return c.protocol === 'local_pty' ? 'Remote server' : c.protocol === 'pool' ? 'Pool' : `${c.host}:${c.port}`;
+}
+
+/** Filter the rows of an access list by the text in its search box. */
+function filterAccessRows(input) {
+  const q = input.value.trim().toLowerCase();
+  document.querySelectorAll('#conn-io-body .access-row').forEach((row) => {
+    row.style.display = !q || row.dataset.search.includes(q) ? '' : 'none';
+  });
+}
+
+async function loadAccessBasics() {
+  const [cRes, uRes, gRes] = await Promise.all([apiFetch('api/connections'), apiFetch('api/users'), apiFetch('api/groups')]);
+  if (!cRes.ok || !uRes.ok || !gRes.ok) throw new Error('Could not load connections, users and groups');
+  state.usersCache = await uRes.json();
+  state.groupsCache = await gRes.json();
+  return (await cRes.json()).filter((c) => !c.shareToken);
+}
+
+/** "Connections…" on a user or group: tick what they may use. */
+async function openAccessFor(kind, id) {
+  const who = kind === 'user'
+    ? (state.usersCache.find((u) => u.id === id) || {}).username
+    : (state.groupsCache.find((g) => g.id === id) || {}).name;
+  showConnIo(`Connections for ${who || kind}`, '<p class="conn-io-text">Loading…</p>', 'Save', null);
+  try {
+    const conns = await loadAccessBasics();
+    const q = kind === 'user' ? `user_id=${encodeURIComponent(id)}` : `group_id=${encodeURIComponent(id)}`;
+    const res = await apiFetch(`api/admin/access?${q}`);
+    if (!res.ok) throw new Error(await readError(res, 'Could not load access'));
+    const mine = new Map((await res.json()).grants.map((g) => [g.connection_id, g]));
+    // A user may also get connections through groups: show that, so nothing is a surprise.
+    const via = new Map();
+    if (kind === 'user') {
+      const groups = state.groupsCache.filter((g) => (g.member_ids || []).includes(id));
+      const lists = await Promise.all(groups.map((g) => apiFetch(`api/admin/access?group_id=${encodeURIComponent(g.id)}`)
+        .then((r) => (r.ok ? r.json() : { grants: [] })).then((d) => [g.name, d.grants])));
+      for (const [name, grants] of lists) {
+        for (const gr of grants) via.set(gr.connection_id, [...(via.get(gr.connection_id) || []), name]);
+      }
+    }
+    const rows = conns.map((c) => {
+      const g = mine.get(c.id);
+      const notes = [
+        c.is_global ? '<span class="access-note" title="Every user sees a global connection">Global</span>' : '',
+        via.has(c.id) ? `<span class="access-note" title="Given through group membership">via ${via.get(c.id).map(escapeHtml).join(', ')}</span>` : '',
+      ].join('');
+      return `
+        <div class="conn-io-row access-row" data-search="${escapeHtml(`${c.name} ${accessTarget(c)} ${c.tags || ''}`.toLowerCase())}">
+          <label class="conn-io-pick">
+            <input type="checkbox" class="access-pick" value="${escapeHtml(c.id)}" ${g ? 'checked' : ''} />
+            ${connIconHtml(c.icon, c.protocol, 'conn-icon-sm')}
+            <span class="conn-io-name">${escapeHtml(c.name)}</span>
+            <span class="conn-io-target">${escapeHtml(accessTarget(c))}</span>
+          </label>
+          ${notes}
+          ${accessPermsHtml(g || ACCESS_DEFAULT, g ? '' : 'off')}
+        </div>`;
+    }).join('');
+    showConnIo(`Connections for ${who || kind}`, `
+      <p class="conn-io-text">Tick the connections ${kind === 'user' ? 'this user' : 'the members of this group'} may use, and what they may do there. Untick to take access away.</p>
+      <input type="search" class="form-input access-search" placeholder="Find a connection" autocomplete="off" />
+      <div class="conn-io-list">${rows || '<p class="conn-io-text">No connections yet.</p>'}</div>
+      <div id="conn-io-error" class="conn-io-error"></div>`, 'Save', () => saveAccessFor(kind, id));
+  } catch (err) {
+    showConnIo(`Connections for ${who || kind}`, `<p class="conn-io-error">${escapeHtml(err.message)}</p>`, '', null);
+  }
+}
+
+async function saveAccessFor(kind, id) {
+  const grants = [...document.querySelectorAll('#conn-io-body .access-pick:checked')].map((box) => ({
+    connection_id: box.value,
+    ...accessPermsFrom(box.closest('.access-row')),
+  }));
+  const ok = document.getElementById('conn-io-ok');
+  ok.disabled = true;
+  const res = await apiFetch('api/admin/access', {
+    method: 'PUT',
+    body: JSON.stringify({ [kind === 'user' ? 'user_id' : 'group_id']: id, grants }),
+  });
+  if (!res.ok) {
+    document.getElementById('conn-io-error').textContent = await readError(res, 'Could not save');
+    ok.disabled = false;
+    return;
+  }
+  closeConnIo();
+  showToast('Access saved', 'success');
+  loadAdminConnections();
+}
+
+/** "Assign selected…" on Admin > Connections: give or remove access in one go. */
+async function openBulkAccess() {
+  const ids = [...connPicked];
+  if (!ids.length) return;
+  showConnIo('Assign connections', '<p class="conn-io-text">Loading…</p>', 'Give access', null);
+  try {
+    const conns = await loadAccessBasics();
+    const names = ids.map((cid) => (conns.find((c) => c.id === cid) || {}).name).filter(Boolean);
+    const shown = names.slice(0, 6).map((n) => `<strong>${escapeHtml(n)}</strong>`).join(', ') + (names.length > 6 ? ` and ${names.length - 6} more` : '');
+    const row = (kind, x, label) => `
+      <div class="conn-io-row access-row" data-search="${escapeHtml(label.toLowerCase())}">
+        <label class="conn-io-pick">
+          <input type="checkbox" class="access-target" data-kind="${kind}" value="${escapeHtml(x.id)}" />
+          <span class="conn-io-name">${escapeHtml(label)}</span>
+          ${kind === 'group' ? `<span class="access-note">Group · ${(x.member_ids || []).length} member${(x.member_ids || []).length === 1 ? '' : 's'}</span>` : ''}
+          ${kind === 'user' && x.role === 'admin' ? '<span class="access-note" title="Admins can use every connection anyway">Admin · has all</span>' : ''}
+        </label>
+      </div>`;
+    const rows = state.groupsCache.map((g) => row('group', g, g.name)).join('') +
+      state.usersCache.map((u) => row('user', u, u.username)).join('');
+    showConnIo('Assign connections', `
+      <p class="conn-io-text">${ids.length} connection${ids.length === 1 ? '' : 's'}: ${shown}.</p>
+      <div class="access-mode" role="radiogroup">
+        <label class="pw-check"><input type="radio" name="access-mode" value="give" checked /> Give access</label>
+        <label class="pw-check"><input type="radio" name="access-mode" value="remove" /> Remove access</label>
+      </div>
+      <div id="access-bulk-perms">
+        <span class="conn-io-label">They may</span>
+        ${accessPermsHtml(ACCESS_DEFAULT)}
+      </div>
+      <p class="pw-hint" id="access-bulk-hint">Anyone ticked who already has some of these connections gets these permissions instead. Others keep their access.</p>
+      <input type="search" class="form-input access-search" placeholder="Find a user or group" autocomplete="off" />
+      <div class="conn-io-list">${rows || '<p class="conn-io-text">No users or groups.</p>'}</div>
+      <div id="conn-io-error" class="conn-io-error"></div>`, 'Give access', () => saveBulkAccess(ids));
+  } catch (err) {
+    showConnIo('Assign connections', `<p class="conn-io-error">${escapeHtml(err.message)}</p>`, '', null);
+  }
+}
+
+async function saveBulkAccess(ids) {
+  const action = document.querySelector('#conn-io-body [name="access-mode"]:checked').value;
+  const targets = [...document.querySelectorAll('#conn-io-body .access-target:checked')].map((box) =>
+    (box.dataset.kind === 'user' ? { user_id: box.value } : { group_id: box.value }));
+  const err = document.getElementById('conn-io-error');
+  if (!targets.length) {
+    err.textContent = 'Tick at least one user or group';
+    return;
+  }
+  const ok = document.getElementById('conn-io-ok');
+  ok.disabled = true;
+  const res = await apiFetch('api/admin/access/bulk', {
+    method: 'POST',
+    body: JSON.stringify({ connection_ids: ids, targets, action, ...accessPermsFrom(document.getElementById('access-bulk-perms')) }),
+  });
+  if (!res.ok) {
+    err.textContent = await readError(res, 'Could not save');
+    ok.disabled = false;
+    return;
+  }
+  const d = await res.json();
+  closeConnIo();
+  showToast(action === 'give'
+    ? `Access given: ${d.targets} × ${d.connections} connection${d.connections === 1 ? '' : 's'}`
+    : (d.changed ? `Access removed (${d.changed})` : 'Nothing to remove: they had no access'), 'success');
+  loadAdminConnections();
+}
+
+/** "Who has access" cell on Admin > Connections. */
+function accessSummaryHtml(c) {
+  const list = c.assigned_to || [];
+  const chips = list.map((n) => n.startsWith('Group: ')
+    ? `<span class="access-chip group" title="Group">${escapeHtml(n.slice(7))}</span>`
+    : `<span class="access-chip">${escapeHtml(n)}</span>`);
+  const shown = chips.slice(0, 3).join('') + (chips.length > 3 ? `<span class="access-chip more" title="${escapeHtml(list.slice(3).map((n) => n.replace(/^Group: /, '')).join(', '))}">+${chips.length - 3}</span>` : '');
+  const everyone = c.is_global ? '<span class="access-chip global" title="Global: every user sees it">Everyone</span>' : '';
+  return `<button type="button" class="access-cell" data-conn-access="${escapeHtml(c.id)}" title="Change who has access">${everyone}${shown || (everyone ? '' : '<span class="text-muted">Nobody yet</span>')}</button>`;
+}
+
+document.addEventListener('input', (e) => {
+  if (e.target.matches('#conn-io-body .access-search')) filterAccessRows(e.target);
+});
+
+document.addEventListener('change', (e) => {
+  if (e.target.matches('#conn-io-body .access-pick')) {
+    e.target.closest('.access-row').querySelector('.access-perms').classList.toggle('off', !e.target.checked);
+  } else if (e.target.matches('#conn-io-body [name="access-mode"]')) {
+    const give = e.target.value === 'give';
+    document.getElementById('access-bulk-perms').style.display = give ? '' : 'none';
+    document.getElementById('access-bulk-hint').textContent = give
+      ? 'Anyone ticked who already has some of these connections gets these permissions instead. Others keep their access.'
+      : 'The ticked users and groups lose these connections. Others keep their access. Global connections stay visible to everyone.';
+    document.getElementById('conn-io-ok').textContent = give ? 'Give access' : 'Remove access';
+  }
+});
+
+document.addEventListener('click', (e) => {
+  const u = e.target.closest('[data-access-user]');
+  if (u) return void openAccessFor('user', u.dataset.accessUser);
+  if (e.target.closest('#conn-assign-selected')) return void openBulkAccess();
+  const cell = e.target.closest('[data-conn-access]');
+  if (cell) {
+    openEditConnectionModal(cell.dataset.connAccess);
+    if (typeof switchConnTab === 'function') setTimeout(() => switchConnTab('access'), 0);
+  }
+});
