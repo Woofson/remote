@@ -1011,24 +1011,16 @@
             
             <div class="conn-tabs" role="tablist">
               <button type="button" class="conn-tab active" data-conn-tab="general">General</button>
-              <button type="button" class="conn-tab" data-conn-tab="login">Login</button>
+              <button type="button" class="conn-tab" data-conn-tab="login">Keys</button>
+              <button type="button" class="conn-tab" data-conn-tab="power">Power</button>
               <button type="button" class="conn-tab" data-conn-tab="display">Display</button>
               <button type="button" class="conn-tab" data-conn-tab="access">Access</button>
             </div>
             <div class="conn-section active" data-conn-section="general">
-            <!-- Connection Name & Scope -->
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-              <div class="form-group">
-                <label style="font-size: 11px; font-weight: 600;">Connection Name *</label>
-                <input type="text" id="conn-name" class="form-input" required placeholder="e.g. Production Web Server" />
-              </div>
-              <div class="form-group" id="group-conn-scope">
-                <label style="font-size: 11px; font-weight: 600;">Access Scope</label>
-                <select id="conn-is-global" class="form-input">
-                  <option value="true" selected>🌐 Global (Shared with Team)</option>
-                  <option value="false">🔒 Private (Owner and assigned only)</option>
-                </select>
-              </div>
+            <!-- Connection Name -->
+            <div class="form-group">
+              <label style="font-size: 11px; font-weight: 600;">Connection Name *</label>
+              <input type="text" id="conn-name" class="form-input" required placeholder="e.g. Production Web Server" />
             </div>
 
             <!-- Protocol, Host, Port -->
@@ -1074,6 +1066,32 @@
               </select>
             </div>
 
+            <!-- Login -->
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;" id="group-auth-user">
+              <div class="form-group">
+                <label style="font-size: 11px; font-weight: 600;">Username</label>
+                <input type="text" id="conn-username" class="form-input" placeholder="root / Administrator" autocomplete="off" />
+              </div>
+              <div class="form-group">
+                <label style="font-size: 11px; font-weight: 600;">Password (Encrypted at Rest)</label>
+                <input type="password" id="conn-password" class="form-input" placeholder="••••••••" autocomplete="new-password" />
+              </div>
+            </div>
+            <!-- RDP: domain and certificate trust -->
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;" id="group-rdp-conn">
+              <div class="form-group">
+                <label style="font-size: 11px; font-weight: 600;">Domain / Workgroup</label>
+                <input type="text" id="conn-rdp-domain" class="form-input" placeholder="e.g. WORKGROUP" />
+              </div>
+              <div class="form-group">
+                <label style="font-size: 11px; font-weight: 600;">TLS / SSL Certificate Trust</label>
+                <select id="conn-rdp-ignore-cert" class="form-input">
+                    <option value="true" selected>✅ Always Trust (Ignore Self-Signed Certs)</option>
+                    <option value="false">🔒 Strict TLS Verification</option>
+                  </select>
+              </div>
+            </div>
+
             <!-- Icon & tags -->
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
               <div class="form-group">
@@ -1093,6 +1111,39 @@
               </div>
             </div>
 
+
+
+            <!-- Direct link of a saved connection (#41) -->
+            <div class="form-group" id="group-conn-link" style="display: none;">
+              <label for="conn-direct-link" style="font-size: 11px; font-weight: 600;">Direct link</label>
+              <div class="conn-link-row">
+                <input type="text" id="conn-direct-link" class="form-input" readonly onfocus="this.select()" spellcheck="false" />
+                <button type="button" class="btn btn-secondary btn-sm" onclick="copyEditorLink()">Copy</button>
+              </div>
+              <p class="pw-hint">Opens this connection directly, for bookmarks and shortcuts. Whoever opens it still signs in and needs access.</p>
+            </div>
+
+            <!-- Test connection -->
+            <div class="test-row" id="group-test">
+              <button type="button" class="btn btn-secondary btn-sm" onclick="testConnectionTarget()">Test connection</button>
+              <span id="conn-test-result" class="text-sm text-muted"></span>
+            </div>
+            </div>
+            <div class="conn-section" data-conn-section="login">
+
+            <!-- SSH Key & Certificate -->
+            <div class="form-group" id="group-ssh-key">
+              <label style="font-size: 11px; font-weight: 600;">SSH Private Key (Optional)</label>
+              <textarea id="conn-private-key" class="form-input" rows="3" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" style="font-family: var(--font-mono); font-size: 11px;"></textarea>
+            </div>
+            <div class="form-group" id="group-ssh-cert" style="display: none;">
+              <label style="font-size: 11px; font-weight: 600;">SSH User Certificate (Optional — Signed by CA, e.g. ssh-ed25519-cert-v01@openssh.com)</label>
+              <textarea id="conn-ssh-certificate" class="form-input" rows="2" placeholder="ssh-ed25519-cert-v01@openssh.com AAAA... user@host" style="font-family: var(--font-mono); font-size: 11px;"></textarea>
+            </div>
+
+            </div>
+            <div class="conn-section" data-conn-section="power">
+            <p class="pw-hint">How Remote switches the machine on when it is off: with a Wake-on-LAN packet, or by starting its virtual machine.</p>
             <!-- Wake-on-LAN (#35) -->
             <div class="wol-group" id="group-wol">
               <div class="wol-title">Wake-on-LAN</div>
@@ -1145,47 +1196,6 @@
               </div>
               <p class="pw-hint" id="conn-vm-hint">Link this connection to the virtual machine it reaches: the connections list then shows whether it is running, and admins can start and stop it there. When the machine is off or paused, connecting starts it first and waits until it answers. "When nobody has used it" counts from the last Remote session; a paused machine keeps its memory and continues where it left off. Add Proxmox servers in Admin &gt; Virtual machines.</p>
             </div>
-
-            <!-- Direct link of a saved connection (#41) -->
-            <div class="form-group" id="group-conn-link" style="display: none;">
-              <label for="conn-direct-link" style="font-size: 11px; font-weight: 600;">Direct link</label>
-              <div class="conn-link-row">
-                <input type="text" id="conn-direct-link" class="form-input" readonly onfocus="this.select()" spellcheck="false" />
-                <button type="button" class="btn btn-secondary btn-sm" onclick="copyEditorLink()">Copy</button>
-              </div>
-              <p class="pw-hint">Opens this connection directly, for bookmarks and shortcuts. Whoever opens it still signs in and needs access.</p>
-            </div>
-
-            <!-- Test connection -->
-            <div class="test-row" id="group-test">
-              <button type="button" class="btn btn-secondary btn-sm" onclick="testConnectionTarget()">Test connection</button>
-              <span id="conn-test-result" class="text-sm text-muted"></span>
-            </div>
-            </div>
-            <div class="conn-section" data-conn-section="login">
-            <p class="pw-hint" id="conn-login-note" style="display:none;">The local shell runs on the Remote server and needs no login.</p>
-            <!-- Credentials -->
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;" id="group-auth-user">
-              <div class="form-group">
-                <label style="font-size: 11px; font-weight: 600;">Username</label>
-                <input type="text" id="conn-username" class="form-input" placeholder="root / Administrator" autocomplete="off" />
-              </div>
-              <div class="form-group">
-                <label style="font-size: 11px; font-weight: 600;">Password (Encrypted at Rest)</label>
-                <input type="password" id="conn-password" class="form-input" placeholder="••••••••" autocomplete="new-password" />
-              </div>
-            </div>
-
-            <!-- SSH Key & Certificate -->
-            <div class="form-group" id="group-ssh-key">
-              <label style="font-size: 11px; font-weight: 600;">SSH Private Key (Optional)</label>
-              <textarea id="conn-private-key" class="form-input" rows="3" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" style="font-family: var(--font-mono); font-size: 11px;"></textarea>
-            </div>
-            <div class="form-group" id="group-ssh-cert" style="display: none;">
-              <label style="font-size: 11px; font-weight: 600;">SSH User Certificate (Optional — Signed by CA, e.g. ssh-ed25519-cert-v01@openssh.com)</label>
-              <textarea id="conn-ssh-certificate" class="form-input" rows="2" placeholder="ssh-ed25519-cert-v01@openssh.com AAAA... user@host" style="font-family: var(--font-mono); font-size: 11px;"></textarea>
-            </div>
-
             </div>
             <div class="conn-section" data-conn-section="display">
             <p class="pw-hint conn-display-note" id="conn-display-note">Display options are only needed for RDP and VNC connections.</p>
@@ -1289,22 +1299,18 @@
                   <input type="text" id="conn-rdp-app-folder" class="form-input" maxlength="512" placeholder="Start in folder (optional), e.g. C:\Users\Public" style="margin-top: 6px;" />
                   <div style="font-size: 11px; color: var(--woofson-text-muted, #a1a1aa); margin-top: 6px; line-height: 1.5;">Windows opens only this program; closing it ends the session. Shown under Apps on the Home page. Windows 10/11 may need a setting first: see the single-apps guide.</div>
                 </div>
-                <div class="form-group">
-                  <label style="font-size: 11px; font-weight: 600;">TLS / SSL Certificate Trust</label>
-                  <select id="conn-rdp-ignore-cert" class="form-input">
-                    <option value="true" selected>✅ Always Trust (Ignore Self-Signed Certs)</option>
-                    <option value="false">🔒 Strict TLS Verification</option>
-                  </select>
-                </div>
-                <div class="form-group">
-                  <label style="font-size: 11px; font-weight: 600;">Domain / Workgroup</label>
-                  <input type="text" id="conn-rdp-domain" class="form-input" placeholder="e.g. WORKGROUP" />
-                </div>
               </div>
             </div>
 
             </div>
             <div class="conn-section" data-conn-section="access">
+            <div class="form-group" id="group-conn-scope">
+                <label style="font-size: 11px; font-weight: 600;">Access Scope</label>
+                <select id="conn-is-global" class="form-input">
+                  <option value="true" selected>🌐 Global (Shared with Team)</option>
+                  <option value="false">🔒 Private (Owner and assigned only)</option>
+                </select>
+              </div>
             <!-- Owner & assignments (admins) -->
             <div id="conn-assign-section" class="assign-section" style="display:none;">
               <div class="form-group">

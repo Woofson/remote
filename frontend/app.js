@@ -1987,14 +1987,23 @@ function onProtocolChanged(opts = {}) {
   const proto = document.getElementById('conn-protocol').value;
   const isPool = proto === 'pool';
   document.getElementById('group-pool').style.display = isPool ? '' : 'none';
-  ['login', 'display'].forEach((t) => {
+  // Tabs that do not apply to this protocol are hidden: Keys only for SSH, Power not for
+  // pools and local shells (nothing to switch on), Display not for pools.
+  const tabShown = {
+    login: proto === 'ssh',
+    power: !isPool && proto !== 'local_pty',
+    display: !isPool,
+  };
+  for (const [t, shown] of Object.entries(tabShown)) {
     const tab = document.querySelector(`.conn-tab[data-conn-tab="${t}"]`);
-    if (tab) tab.style.display = isPool ? 'none' : '';
-  });
+    if (tab) tab.style.display = shown ? '' : 'none';
+  }
+  const activeTab = document.querySelector('.conn-tab.active');
+  if (activeTab && activeTab.style.display === 'none') switchConnTab('general');
   if (isPool) {
     const iconVal = document.getElementById('conn-icon');
     if (iconVal && !iconVal.value) setConnIcon('');
-    ['group-host', 'group-port', 'group-auth-user', 'group-ssh-key', 'group-local-shell', 'group-ssh-cert', 'group-test', 'group-wol', 'group-vm'].forEach((g) => {
+    ['group-host', 'group-port', 'group-auth-user', 'group-rdp-conn', 'group-ssh-key', 'group-local-shell', 'group-ssh-cert', 'group-test', 'group-wol', 'group-vm'].forEach((g) => {
       const el = document.getElementById(g);
       if (el) el.style.display = 'none';
     });
@@ -2015,6 +2024,7 @@ function onProtocolChanged(opts = {}) {
   const sshCertGroup = document.getElementById('group-ssh-cert');
   if (sshCertGroup) sshCertGroup.style.display = isSsh ? 'block' : 'none';
 
+  document.getElementById('group-rdp-conn').style.display = isRdp ? 'grid' : 'none';
   const rdpGroup = document.getElementById('group-rdp-settings');
   if (rdpGroup) rdpGroup.style.display = isRdp ? 'flex' : 'none';
   const isDesktop = isRdp || proto === 'vnc';
@@ -2022,8 +2032,6 @@ function onProtocolChanged(opts = {}) {
   if (displayNote) displayNote.style.display = isDesktop ? 'none' : '';
   const networkGroup = document.getElementById('group-network');
   if (networkGroup) networkGroup.style.display = isDesktop ? '' : 'none';
-  const loginNote = document.getElementById('conn-login-note');
-  if (loginNote) loginNote.style.display = isLocal ? '' : 'none';
   const testRow = document.getElementById('group-test');
   if (testRow) testRow.style.display = isLocal ? 'none' : '';
   const wolGroup = document.getElementById('group-wol');
@@ -2051,10 +2059,6 @@ function validateConnForm() {
     problems.push({ tab, msg, id });
   };
   document.querySelectorAll('#connection-edit-form .invalid').forEach((el) => el.classList.remove('invalid'));
-  const mac = document.getElementById('conn-wol-mac');
-  if (mac && mac.value.trim() && !/^([0-9a-f]{2}[:-]?){5}[0-9a-f]{2}$/i.test(mac.value.trim().replace(/\./g, ''))) {
-    mark('conn-wol-mac', 'general', 'The Wake-on-LAN MAC address should look like a4:bb:6d:12:34:56');
-  }
   document.querySelectorAll('.conn-tab').forEach((b) => b.classList.remove('has-error'));
 
   const proto = document.getElementById('conn-protocol').value;
@@ -2067,6 +2071,10 @@ function validateConnForm() {
     else if (/[\s/]/.test(host)) mark('conn-host', 'general', 'The host must not contain spaces or slashes');
     const port = Number(document.getElementById('conn-port').value);
     if (!Number.isInteger(port) || port < 1 || port > 65535) mark('conn-port', 'general', 'The port must be between 1 and 65535');
+    const mac = document.getElementById('conn-wol-mac');
+    if (mac && mac.value.trim() && !/^([0-9a-f]{2}[:-]?){5}[0-9a-f]{2}$/i.test(mac.value.trim().replace(/\./g, ''))) {
+      mark('conn-wol-mac', 'power', 'The Wake-on-LAN MAC address should look like a4:bb:6d:12:34:56');
+    }
   }
   const errEl = document.getElementById('conn-edit-error');
   if (problems.length) {

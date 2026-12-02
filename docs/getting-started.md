@@ -109,7 +109,7 @@ Browsers only allow copying to the clipboard, the microphone in remote desktops 
 | Virtual machines on Proxmox: power state, start on connect, shut down or pause when idle, users starting their own VM | [virtual-machines.md](virtual-machines.md) |
 | Single apps: one Windows program instead of the whole desktop, under Apps on the Home page | [single-apps.md](single-apps.md) |
 | Pools: several machines behind one entry, with load balancing | Connection editor, protocol *Pool* (admins) |
-| Wake-on-LAN before connecting | Connection editor, General tab |
+| Wake-on-LAN before connecting | Connection editor, Power tab |
 | Session recording | Connection editor, Access tab, or per group (admins); `[recording]` in `config.toml` |
 | Share a live session through a link | Share button in a session's toolbar |
 | Printing from Windows to a PDF, microphone, sound | Connection editor, Display tab (RDP) |

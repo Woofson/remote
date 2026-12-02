@@ -37,7 +37,7 @@ A server with a certificate from a public certificate authority needs nothing ex
 
 ## 3. Link a connection to its virtual machine
 
-In the connection editor (**General** tab), choose the Proxmox server and the virtual machine under **Virtual machine**. Only admins can set or change this link.
+In the connection editor (**Power** tab), choose the Proxmox server and the virtual machine under **Virtual machine**. Only admins can set or change this link.
 
 The connections list then shows **Running**, **Stopped** or **Paused** next to the address, refreshed every 15 seconds while the list is open. Admins, and users allowed to (see below), get a power button with:
 

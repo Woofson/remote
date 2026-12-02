@@ -7,6 +7,7 @@ All notable changes to Remote are documented here. The project follows [Semantic
 ## [Unreleased]
 
 ### Changed
+- **Connection editor tabs rearranged**: username, password, and for RDP the domain and certificate trust are on General, next to the host they belong to and the Test connection button. Wake-on-LAN and the virtual machine link have their own **Power** tab. Private or global (Access Scope) moved to Access, next to the owner. The Login tab is now **Keys** and only shows for SSH (private key and certificate). Nothing about saved connections changes.
 - **Esc closes one window at a time**: only the window on top closes (the Admin panel or connections list under the connection editor stays open). A window with a form (connection editor, user, Customise Home, change tile, group members, access, export and import) asks "Discard your changes?" when something was changed and not saved; Enter or Esc keeps editing. Holding Esc down closes one window, not the whole stack.
 
 ## [0.27.0] - 2026-12-02
