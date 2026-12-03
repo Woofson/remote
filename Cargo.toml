@@ -1,6 +1,6 @@
 [package]
 name = "remoted"
-version = "0.30.0"
+version = "0.30.1"
 edition = "2021"
 authors = ["Bolt J Woofson <labs@boop.no>"]
 description = "Web gateway and small VDI: RDP, VNC, SSH, Telnet and local shells in the browser, with a Home page, single Windows apps and virtual machines that start on demand, in one Rust binary"

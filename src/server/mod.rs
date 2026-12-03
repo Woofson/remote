@@ -3071,6 +3071,7 @@ pub async fn ws_tunnel_handler(
             cols,
             rows,
             guest_clipboard: conn_perms.can_clipboard && matches!(conn_rec.allow_clipboard.as_str(), "bidirectional" | "host_to_remote"),
+            view_only: conn_rec.view_only,
             share_rights: {
                 let policy = state.policy.clone();
                 Box::new(move || policy.read().share_rights())

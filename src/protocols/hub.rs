@@ -229,6 +229,10 @@ pub struct HubConfig {
     pub rows: u16,
     /// Guests with control may paste into the session (the connection allows browser to remote).
     pub guest_clipboard: bool,
+    /// The connection is view-only (#46): only messages that look (size, redraw, scrolling a
+    /// web app) reach the session, whatever the browser sends; keys, mouse, pasting and
+    /// terminal input are dropped here. Guests get no control either.
+    pub view_only: bool,
     /// Sharing allowed at all, and with control: asked each time, so admin changes apply
     /// to sessions that are already open.
     pub share_rights: Box<dyn Fn() -> (bool, bool) + Send + Sync>,
@@ -562,6 +566,9 @@ impl Hub {
         if matches!(m, Message::Ping(_) | Message::Pong(_)) {
             return;
         }
+        if self.cfg.view_only && !view_only_allows(&m) {
+            return;
+        }
         let _ = self.proto_in.send(m).await;
     }
 
@@ -577,7 +584,8 @@ impl Hub {
             return;
         };
         let Some(g) = self.guests.get_mut(&gid) else { return };
-        let control = g.mode == ShareMode::Control;
+        // A view-only connection gives no guest control, whatever the link said.
+        let control = g.mode == ShareMode::Control && !self.cfg.view_only;
         match &m {
             Message::Text(t) => {
                 if let Some(v) = parse_control(t) {
@@ -963,6 +971,20 @@ fn control_type(t: &str) -> Option<String> {
     parse_control(t).and_then(|v| v.get("type").and_then(|x| x.as_str()).map(str::to_string))
 }
 
+/// What a view-only session still lets through (#46): messages that change how the session is
+/// seen, never what happens in it. Everything binary (keys, mouse, microphone) and plain
+/// text (terminal typing) is dropped.
+fn view_only_allows(m: &Message) -> bool {
+    let Message::Text(t) = m else { return false };
+    let Some(v) = parse_control(t) else { return false };
+    matches!(
+        v.get("type").and_then(|x| x.as_str()).unwrap_or(""),
+        // Size and redraw; staying connected; the SSH login prompt; a minimised app window
+        // shown again; scrolling, Back/Forward and page dialogs in a web app.
+        "resize" | "refresh" | "visibility" | "ping" | "auth" | "auth_cancel" | "app_restore" | "wheel" | "web_nav" | "web_dialog_reply"
+    )
+}
+
 fn parse_control(t: &str) -> Option<Value> {
     if !t.starts_with('{') {
         return None;
@@ -999,6 +1021,24 @@ mod tests {
         assert_eq!(control_type("ls -la\r\n"), None);
         assert_eq!(control_type(r#"{"no_type":1}"#), None);
         assert_eq!(control_type("{ not json"), None);
+    }
+
+    #[test]
+    fn view_only_lets_only_looking_through() {
+        let text = |t: &str| Message::Text(t.to_string());
+        assert!(view_only_allows(&text(r#"{"type":"resize","cols":80,"rows":24}"#)));
+        assert!(view_only_allows(&text(r#"{"type":"refresh"}"#)));
+        assert!(view_only_allows(&text(r#"{"type":"auth","password":"x"}"#)));
+        assert!(view_only_allows(&text(r#"{"type":"wheel","dy":100}"#)));
+        // Typing, pasting and picking are input.
+        assert!(!view_only_allows(&text("rm -rf /\r")));
+        assert!(!view_only_allows(&text(r#"{"type":"clipboard_push","text":"x"}"#)));
+        assert!(!view_only_allows(&text(r#"{"type":"web_select_pick","id":"1","index":0}"#)));
+        assert!(!view_only_allows(&text(r#"{"type":"something_new"}"#)));
+        // Mouse, keys and microphone.
+        assert!(!view_only_allows(&Message::Binary(vec![0x02, 1, 0, 10, 0, 10])));
+        assert!(!view_only_allows(&Message::Binary(vec![0x04, 1, 0x1e, 0, 0, 97])));
+        assert!(!view_only_allows(&Message::Binary(vec![0x11, 0, 0])));
     }
 
     #[test]
