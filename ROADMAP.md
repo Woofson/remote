@@ -53,12 +53,13 @@ Day-to-day planning lives in [GitHub Issues](https://github.com/Woofson/remote/i
 - One-command install: ready-made Linux program per release, install script for Debian/Ubuntu, Proxmox container helper ([#49](https://github.com/Woofson/remote/issues/49)).
 - Live session sharing: invite others to watch or help in a session ([#32](https://github.com/Woofson/remote/issues/32)).
 - UltraVNC sign-in with a Windows account (MS-Logon) ([#23](https://github.com/Woofson/remote/issues/23)).
+- Several Windows apps in one session, with an app bar, program icons and much lighter remote desktop pictures ([#50](https://github.com/Woofson/remote/issues/50)).
 
 ---
 
 ## Next: VDI
 
-1. **Individual apps, continued**: each app window as its own floating window, polish of the RemoteApp sessions, then Linux apps ([#11](https://github.com/Woofson/remote/issues/11)).
+1. **Individual apps, continued**: each app window as its own floating window, then Linux apps ([#11](https://github.com/Woofson/remote/issues/11)).
 
 Builds on the Proxmox integration (#9), pools (#39), the Home page (#10), tabs (#7) and floating windows (#8).
 
@@ -68,6 +69,8 @@ Builds on the Proxmox integration (#9), pools (#39), the Home page (#10), tabs (
 
 ## Later
 
+- **GPU support**: video from Windows' graphics card, so 3D programs such as CAD stay smooth ([#52](https://github.com/Woofson/remote/issues/52)).
+- **SpaceMouse passthrough**: a 3D mouse on your own computer works in Windows programs ([#51](https://github.com/Woofson/remote/issues/51)).
 - **Web apps, continued**: keep a web app's login per user, pass the Remote username to apps with header sign-in, several pages in one session ([#44](https://github.com/Woofson/remote/issues/44)).
 - **Session limits**: maximum concurrent sessions per user or connection, time-of-day access windows.
 - **Richer audit log**: session duration, client IP, disconnect reason, clipboard and file transfer records.
