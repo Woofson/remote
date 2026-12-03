@@ -5135,3 +5135,64 @@ html.touch-ui .remote-pane.maximized-pane:has(> .pane-body > .pane-tab-body.has-
 .lgroup-new { margin: 18px 0 8px; }
 .tile-edit-own { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .tile-edit-own[hidden] { display: none; }
+
+/* Web apps (#44): Back / Forward / Reload / Start page over the page, faint until pointed at. */
+.web-nav-bar {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius, 6px);
+  background: color-mix(in srgb, var(--woofson-bg-header, #202024) 88%, transparent);
+  border: 1px solid var(--woofson-border, #3f3f46);
+  opacity: 0.6;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+  transition: opacity 0.15s;
+  z-index: 3;
+}
+.web-nav-bar:hover, .web-nav-bar:focus-within, .touch-ui .web-nav-bar { opacity: 0.95; }
+.web-nav-btn {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius, 6px);
+  background: transparent;
+  color: var(--woofson-text-main, #e4e4e7);
+  cursor: pointer;
+}
+.web-nav-btn:hover { background: var(--woofson-bg-active); color: var(--woofson-accent, #f59e0b); }
+.web-cert-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.web-cert-row .pw-hint { margin: 0; word-break: break-all; }
+.web-select-menu {
+  position: absolute;
+  z-index: 5;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: var(--radius, 6px);
+  background: var(--woofson-bg-header, #202024);
+  border: 1px solid var(--woofson-border, #3f3f46);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.web-select-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--woofson-text-main, #e4e4e7);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.touch-ui .web-select-item { padding: 10px 12px; font-size: 15px; }
+.web-select-item:hover, .web-select-item:focus { background: var(--woofson-bg-active); color: var(--woofson-accent); outline: none; }
+.web-select-item.selected { color: var(--woofson-accent, #f59e0b); }
+.web-select-item:disabled { opacity: 0.4; cursor: default; }
+.web-select-group { padding: 6px 10px 2px; font-size: 11px; font-weight: 600; color: var(--woofson-text-muted, #a1a1aa); }

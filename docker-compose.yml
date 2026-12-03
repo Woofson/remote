@@ -24,3 +24,15 @@ services:
       start_period: 10s
     security_opt:
       - no-new-privileges:true
+
+  # Web apps (optional, see docs/web-apps.md): a headless browser that opens web pages on
+  # your network for Remote. Uncomment, run `docker compose up -d`, then set the browser host
+  # to browser:9222 in Admin > Web apps. Do not publish its port: it has no password.
+  # browser:
+  #   image: chromedp/headless-shell:latest
+  #   container_name: remote-browser
+  #   restart: unless-stopped
+  #   shm_size: "512m"
+  #   mem_limit: "2g"
+  #   security_opt:
+  #     - no-new-privileges:true

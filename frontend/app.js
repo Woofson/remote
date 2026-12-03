@@ -1510,6 +1510,7 @@ async function loadConnections() {
       if (launcherVisible()) renderLauncher();
       refreshVmStates();
       refreshInUse();
+      loadWebAppsStatus();
     }
   } catch (err) {
     console.error('Failed to load connections:', err);
@@ -1534,6 +1535,7 @@ function closeConnectionsModal() {
 }
 
 const PROTOCOL_ICONS = {
+  web: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18z"/></svg>',
   pool: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="13" height="9" rx="1.5"/><rect x="9" y="12" width="13" height="9" rx="1.5"/><path d="M6 15v3h3"/><path d="M18 9V6h-3"/></svg>',
   rdp: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
   vnc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M7 21h10"/><circle cx="12" cy="10" r="2"/></svg>',
@@ -1541,7 +1543,7 @@ const PROTOCOL_ICONS = {
   telnet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><polyline points="7 10 10 13 7 16"/></svg>',
   local_pty: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9z"/></svg>',
 };
-const PROTOCOL_LABELS = { rdp: 'RDP', vnc: 'VNC', ssh: 'SSH', telnet: 'Telnet', local_pty: 'Local shell', pool: 'Pool' };
+const PROTOCOL_LABELS = { rdp: 'RDP', vnc: 'VNC', ssh: 'SSH', telnet: 'Telnet', local_pty: 'Local shell', pool: 'Pool', web: 'Web' };
 
 /** URL for a stored icon reference, or null for the protocol default. */
 function iconUrl(ref) {
@@ -1707,7 +1709,7 @@ function renderConnectionsTable() {
       const pool = c.protocol === 'pool' ? poolSettings(c) : null;
       const target = pool
         ? `${pool.members.length} ${PROTOCOL_LABELS[pool.protocol] || pool.protocol} machine${pool.members.length === 1 ? '' : 's'}`
-        : c.protocol === 'local_pty' ? 'Remote server' : `${escapeHtml(c.host)}:${c.port}`;
+        : c.protocol === 'local_pty' ? 'Remote server' : c.protocol === 'web' ? escapeHtml(webUrlOf(c) || c.host) : `${escapeHtml(c.host)}:${c.port}`;
       const policies = [
         c.view_only ? '<span class="dir-policy" title="View-only">View only</span>' : '',
         c.allow_clipboard === 'disabled' || perms.can_clipboard === false ? '<span class="dir-policy off" title="Clipboard blocked">No clipboard</span>' : '',
@@ -1868,6 +1870,7 @@ function openAddConnectionModal() {
   if (certEl) certEl.value = '';
   document.getElementById('conn-tags').value = '';
   fillLocalShellSelect('');
+  fillWebFields({});
 
   const isAdm = state.currentUser && state.currentUser.role === 'admin';
   const scopeEl = document.getElementById('conn-is-global');
@@ -1936,6 +1939,7 @@ function openEditConnectionModal(id) {
 
   const editCertEl = document.getElementById('conn-ssh-certificate');
   if (editCertEl) editCertEl.value = settings.ssh_certificate || settings.certificate || '';
+  fillWebFields(settings);
   fillLocalShellSelect(settings.shell || '');
 
   const isAdm = state.currentUser && state.currentUser.role === 'admin';
@@ -2109,7 +2113,7 @@ function onProtocolChanged(opts = {}) {
   const tabShown = {
     login: proto === 'ssh',
     power: !isPool && proto !== 'local_pty',
-    display: !isPool,
+    display: !isPool && proto !== 'web',
   };
   for (const [t, shown] of Object.entries(tabShown)) {
     const tab = document.querySelector(`.conn-tab[data-conn-tab="${t}"]`);
@@ -2131,10 +2135,13 @@ function onProtocolChanged(opts = {}) {
   const isSsh = proto === 'ssh';
   const isTelnet = proto === 'telnet';
   const isRdp = proto === 'rdp';
+  const isWeb = proto === 'web';
 
-  document.getElementById('group-host').style.display = isLocal ? 'none' : 'block';
-  document.getElementById('group-port').style.display = isLocal ? 'none' : 'block';
-  document.getElementById('group-auth-user').style.display = isLocal ? 'none' : 'grid';
+  document.getElementById('group-host').style.display = isLocal || isWeb ? 'none' : 'block';
+  document.getElementById('group-port').style.display = isLocal || isWeb ? 'none' : 'block';
+  document.getElementById('group-auth-user').style.display = isLocal || isWeb ? 'none' : 'grid';
+  document.getElementById('group-web').style.display = isWeb ? 'block' : 'none';
+  syncWebProtocolOption();
   document.getElementById('group-ssh-key').style.display = isSsh ? 'block' : 'none';
   const shellGroup = document.getElementById('group-local-shell');
   if (shellGroup) shellGroup.style.display = isLocal ? 'block' : 'none';
@@ -2150,7 +2157,7 @@ function onProtocolChanged(opts = {}) {
   const networkGroup = document.getElementById('group-network');
   if (networkGroup) networkGroup.style.display = isDesktop ? '' : 'none';
   const testRow = document.getElementById('group-test');
-  if (testRow) testRow.style.display = isLocal ? 'none' : '';
+  if (testRow) testRow.style.display = isLocal || isWeb ? 'none' : '';
   const wolGroup = document.getElementById('group-wol');
   if (wolGroup) wolGroup.style.display = isLocal ? 'none' : '';
   const vmGroup = document.getElementById('group-vm');
@@ -2182,6 +2189,8 @@ function validateConnForm() {
   if (!document.getElementById('conn-name').value.trim()) mark('conn-name', 'general', 'Give the connection a name');
   if (proto === 'pool') {
     if (!document.querySelector('#conn-pool-members input:checked')) mark('conn-pool-protocol', 'general', 'Tick at least one machine for the pool');
+  } else if (proto === 'web') {
+    if (!webUrlFromForm()) mark('conn-web-url', 'general', 'Enter the web address, for example https://10.0.0.5:8006');
   } else if (proto !== 'local_pty') {
     const host = document.getElementById('conn-host').value.trim();
     if (!host) mark('conn-host', 'general', 'Enter a host name or address');
@@ -2288,6 +2297,12 @@ async function handleSaveConnection(e) {
   };
   // Virtual machine (#9): only admins set the link; the server keeps it for everyone else.
   if (state.currentUser?.role === 'admin') connSettings.vm = vmFieldValue();
+  // Web app (#44): the address, and the certificate the owner chose to trust.
+  const webUrl = document.getElementById('conn-protocol').value === 'web' ? webUrlFromForm() : null;
+  if (webUrl) {
+    connSettings.web_url = webUrl.href;
+    connSettings.web_cert = document.getElementById('conn-web-cert').value || null;
+  }
 
   const isPoolForm = document.getElementById('conn-protocol').value === 'pool';
   if (isPoolForm) {
@@ -2300,8 +2315,8 @@ async function handleSaveConnection(e) {
   const payload = {
     name: document.getElementById('conn-name').value.trim(),
     protocol: document.getElementById('conn-protocol').value,
-    host: isPoolForm ? '' : document.getElementById('conn-host').value.trim() || 'localhost',
-    port: isPoolForm ? 0 : parseInt(document.getElementById('conn-port').value, 10) || 22,
+    host: isPoolForm ? '' : webUrl ? webUrl.hostname : document.getElementById('conn-host').value.trim() || 'localhost',
+    port: isPoolForm ? 0 : webUrl ? (Number(webUrl.port) || (webUrl.protocol === 'http:' ? 80 : 443)) : parseInt(document.getElementById('conn-port').value, 10) || 22,
     username: document.getElementById('conn-username').value.trim() || null,
     password: document.getElementById('conn-password').value || null,
     private_key: document.getElementById('conn-private-key').value || null,
@@ -2523,8 +2538,11 @@ function connectToTarget(connectionId, opts = {}) {
   renderPaneHeader(paneIndex);
 
   const rect = bodyEl.getBoundingClientRect();
-  const initW = Math.min(3840, Math.max(640, Math.round(rect.width) || 1920));
-  const initH = Math.min(2160, Math.max(480, Math.round(rect.height) || 1080));
+  // A web page (#44) fits the pane exactly, also a narrow phone screen.
+  const minW = conn.protocol === 'web' ? 320 : 640;
+  const minH = conn.protocol === 'web' ? 240 : 480;
+  const initW = Math.min(3840, Math.max(minW, Math.round(rect.width) || 1920));
+  const initH = Math.min(2160, Math.max(minH, Math.round(rect.height) || 1080));
   const cols = Math.max(20, Math.floor(initW / 9)) || 120;
   const rows = Math.max(5, Math.floor(initH / 18)) || 32;
 
@@ -2573,7 +2591,7 @@ function connectToTarget(connectionId, opts = {}) {
     const dropped = ev && ev.code === 1006 && pane.socket === ws && ws.openedAt && Date.now() - ws.openedAt > 10000;
     // Closed by the session relay (#32): the share ended, was cancelled, or the owner removed us.
     if (ev && ev.code === 4000 && ev.reason) pane.endReason = ev.reason;
-    const retry = dropped && !pane.endReason && (conn.protocol === 'rdp' || conn.protocol === 'vnc') && (pane.autoReconnects || 0) < 3;
+    const retry = dropped && !pane.endReason && (conn.protocol === 'rdp' || conn.protocol === 'vnc' || conn.protocol === 'web') && (pane.autoReconnects || 0) < 3;
     if (pane.authPending) {
       pane.authPending = false;
       closeUiDialog(null);
@@ -2655,7 +2673,7 @@ function connectToTarget(connectionId, opts = {}) {
   };
 
   // Branch by Protocol
-  if (conn.protocol === 'vnc' || conn.protocol === 'rdp') {
+  if (conn.protocol === 'vnc' || conn.protocol === 'rdp' || conn.protocol === 'web') {
     setupGraphicsProtocol(pane, ws, bodyEl);
   } else {
     setupTerminalProtocol(pane, ws, bodyEl);
@@ -2930,7 +2948,7 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
   let resizeDebounceTimer = null;
   const resizeObserver = new ResizeObserver((entries) => {
     if (ws.readyState !== WebSocket.OPEN) return;
-    if (pane.conn && pane.conn.protocol !== 'rdp' && pane.conn.protocol !== 'vnc') return;
+    if (pane.conn && !['rdp', 'vnc', 'web'].includes(pane.conn.protocol)) return;
     if (pane.conn && pane.conn.shareToken) return; // only the owner sizes a shared desktop (#32)
 
     for (const entry of entries) {
@@ -2938,8 +2956,10 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
       // Guard against collapsed / background panes (less than 50px)
       if (cr.width < 50 || cr.height < 50) continue;
 
-      const newW = Math.min(3840, Math.max(640, Math.round(cr.width)));
-      const newH = Math.min(2160, Math.max(480, Math.round(cr.height)));
+      // A web page fits the pane exactly, also a narrow phone screen.
+      const web = pane.conn && pane.conn.protocol === 'web';
+      const newW = Math.min(3840, Math.max(web ? 320 : 640, Math.round(cr.width)));
+      const newH = Math.min(2160, Math.max(web ? 240 : 480, Math.round(cr.height)));
 
       // If current canvas size differs by more than 32px, request dynamic resolution change
       if (Math.abs(canvas.width - newW) > 32 || Math.abs(canvas.height - newH) > 32) {
@@ -2960,6 +2980,7 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
   pane.resizeObserver = resizeObserver;
 
   watchSessionVisibility(pane, ws, bodyEl);
+  if (pane.conn && pane.conn.protocol === 'web') addWebNavBar(pane, ws, bodyEl);
 
   // Waiting notice over the screen: on a slow network the wait for the first picture (or the
   // redraw after a resize) is long enough to look like a hang, so say what is happening.
@@ -3109,6 +3130,14 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
         } else if (msg.type === 'ended') {
           // Ended on purpose on the remote side (Start menu > Disconnect, sign-out): no reconnect.
           pane.endReason = msg.reason || 'session ended';
+        } else if (msg.type === 'web_notice') {
+          showToast(msg.message, 'warning');
+        } else if (msg.type === 'web_location') {
+          pane.webLocation = msg.url;
+        } else if (msg.type === 'web_dialog') {
+          answerWebDialog(ws, msg);
+        } else if (msg.type === 'web_select') {
+          showWebSelect(pane, ws, bodyEl, msg);
         }
       } catch (err) {}
     } else {
@@ -3118,6 +3147,14 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
 
       if (type === 0x05) {
         return drawCompressedUpdate(e.data);
+      } else if (type === 0x06) {
+        // Web app (#44): one whole picture of the page, as JPEG.
+        const blob = new Blob([new Uint8Array(e.data, 1)], { type: 'image/jpeg' });
+        return createImageBitmap(blob).then((bm) => {
+          ctx.drawImage(bm, 0, 0, canvas.width, canvas.height);
+          bm.close();
+          frameArrived();
+        }).catch(() => {});
       } else if (type === 0x01) {
         // Frame Tile: [0x01, x: u16, y: u16, w: u16, h: u16, rgba...]
         const x = dv.getUint16(1, false);
@@ -3235,8 +3272,26 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
+  // Web apps scroll by the real distance (smooth on trackpads), gathered per animation frame.
+  let webWheel = null;
   canvas.addEventListener('wheel', (e) => {
     const pos = getCanvasCoords(e);
+    if (pane.conn && pane.conn.protocol === 'web') {
+      e.preventDefault();
+      if (pane.conn.view_only || ws.readyState !== WebSocket.OPEN) return;
+      const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? canvas.height : 1;
+      if (!webWheel) {
+        webWheel = { x: pos.x, y: pos.y, dx: 0, dy: 0 };
+        requestAnimationFrame(() => {
+          const w = webWheel;
+          webWheel = null;
+          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'wheel', x: w.x, y: w.y, dx: Math.round(w.dx), dy: Math.round(w.dy) }));
+        });
+      }
+      webWheel.dx += e.deltaX * unit;
+      webWheel.dy += e.deltaY * unit;
+      return;
+    }
     const wheelMask = e.deltaY < 0 ? (mouseMask | 8) : (mouseMask | 16);
     sendPointer(wheelMask, pos.x, pos.y, true);
     sendPointer(mouseMask, pos.x, pos.y, true); // release wheel
@@ -3260,7 +3315,7 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
     // VNC gets the typed character. A dead key (^ ~ ¨ ´ ` on many European keyboards) types
     // nothing by itself: the browser combines it with the next key (^ then e gives ê), so it is
     // not sent. Windows (RDP) combines dead keys itself, so there the key is sent as usual.
-    const isVnc = pane.conn && pane.conn.protocol === 'vnc';
+    const isVnc = pane.conn && (pane.conn.protocol === 'vnc' || pane.conn.protocol === 'web');
     if (isVnc && (e.key === 'Dead' || e.key === 'Process')) return;
 
     let unicode = (e.key && e.key.length === 1) ? e.key.codePointAt(0) : 0;
@@ -6250,6 +6305,7 @@ const panelLoaders = {
     activity: () => loadActivityLog(),
     security: () => loadAdminSecurity(),
     email: () => loadAdminEmail(),
+    webapps: () => loadAdminWebApps(),
     directory: () => loadAdminDirectory(),
     vms: () => loadAdminVms(),
     branding: () => loadAdminBranding(),
@@ -8805,7 +8861,7 @@ function isAppConnection(c) {
 }
 const LAUNCHER_GROUPS = [
   { key: 'desktops', title: 'Desktops', match: (c) => ['rdp', 'vnc', 'pool'].includes(c.protocol) && !isAppConnection(c) },
-  { key: 'apps', title: 'Apps', match: isAppConnection },
+  { key: 'apps', title: 'Apps', match: (c) => isAppConnection(c) || c.protocol === 'web' },
   { key: 'terminals', title: 'Terminals', match: (c) => ['ssh', 'telnet', 'local_pty'].includes(c.protocol) },
 ];
 const LAUNCHER_BUILTIN = { desktops: 'Desktops', apps: 'Apps', terminals: 'Terminals' };
@@ -8971,7 +9027,7 @@ function launcherTile(c) {
   const hidden = launcherHidden().has(c.id);
   const id = escapeHtml(c.id);
   const pool = c.protocol === 'pool' ? poolSettings(c) : null;
-  const kind = pool ? `Pool · ${pool.members.length} ${PROTOCOL_LABELS[pool.protocol] || pool.protocol}` : isAppConnection(c) ? 'App' : (PROTOCOL_LABELS[c.protocol] || c.protocol);
+  const kind = pool ? `Pool · ${pool.members.length} ${PROTOCOL_LABELS[pool.protocol] || pool.protocol}` : c.protocol === 'web' ? 'Web app' : isAppConnection(c) ? 'App' : (PROTOCOL_LABELS[c.protocol] || c.protocol);
   const vm = connVmLink(c);
   const power = vm && (admin || perms.can_power) && !launcherArrange
     ? `<button class="ltile-btn ltile-power" data-launcher-power="${id}" title="Virtual machine: start, shut down, reboot or force stop"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></button>`
@@ -10396,6 +10452,260 @@ async function sendTestEmail() {
   } finally {
     btn.disabled = false;
     btn.textContent = 'Send test';
+  }
+}
+
+
+// ================= Web apps (#44) =================
+// A web page on the LAN, opened by the browser host and shown in a pane as a picture.
+state.webAppsOn = false;
+
+/** The saved web address of a web connection. */
+function webUrlOf(c) {
+  try { return JSON.parse(c.settings_json || '{}').web_url || ''; } catch (e) { return ''; }
+}
+
+/** The address typed in the editor, as a URL (https when no scheme is typed), or null. */
+function webUrlFromForm() {
+  const raw = document.getElementById('conn-web-url').value.trim();
+  if (!raw) return null;
+  try {
+    const u = new URL(raw.includes('://') ? raw : `https://${raw}`);
+    return (u.protocol === 'https:' || u.protocol === 'http:') && u.hostname && !u.username ? u : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function fillWebFields(settings) {
+  document.getElementById('conn-web-url').value = settings.web_url || '';
+  document.getElementById('conn-web-cert').value = settings.web_cert || '';
+  setWebCertNote(settings.web_cert ? `Trusted certificate ${shortFingerprint(settings.web_cert)}` : '');
+}
+
+function shortFingerprint(fp) {
+  return String(fp).split(':').slice(0, 4).join(':') + '…';
+}
+
+function setWebCertNote(text, trustFp) {
+  const note = document.getElementById('conn-web-cert-note');
+  note.textContent = text;
+  if (trustFp) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn btn-accent btn-sm';
+    b.textContent = 'Trust this certificate';
+    b.addEventListener('click', () => {
+      document.getElementById('conn-web-cert').value = trustFp;
+      setWebCertNote(`Trusted certificate ${shortFingerprint(trustFp)} (kept when you save)`);
+    });
+    note.append(' ', b);
+  }
+}
+
+/** A new address needs its certificate checked again. */
+function onWebUrlChanged() {
+  if (document.getElementById('conn-web-cert').value) {
+    document.getElementById('conn-web-cert').value = '';
+    setWebCertNote('The address changed: check the certificate again if it is self-signed.');
+  }
+}
+
+async function checkWebCert() {
+  const url = webUrlFromForm();
+  if (!url) {
+    setWebCertNote('Enter the web address first.');
+    return;
+  }
+  const btn = document.getElementById('conn-web-cert-btn');
+  btn.disabled = true;
+  setWebCertNote('Checking…');
+  try {
+    const res = await apiFetch('api/web-apps/cert', { method: 'POST', body: JSON.stringify({ url: url.href }) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) return setWebCertNote(d.error || 'Could not check the certificate');
+    if (d.kind === 'http') return setWebCertNote('Plain http: there is no certificate to check.');
+    if (d.kind === 'trusted') {
+      document.getElementById('conn-web-cert').value = '';
+      return setWebCertNote('The certificate is trusted: nothing to do.');
+    }
+    const saved = document.getElementById('conn-web-cert').value;
+    const same = saved && saved.replace(/[^0-9a-f]/gi, '').toUpperCase() === d.fingerprint.replace(/[^0-9a-f]/gi, '').toUpperCase();
+    if (same) return setWebCertNote(`Trusted certificate ${shortFingerprint(d.fingerprint)}`);
+    setWebCertNote(`Self-signed certificate, fingerprint ${d.fingerprint}. Trust it only if this is the right machine.`, d.fingerprint);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/** The Web type is offered only while web apps are switched on (or for a saved web connection). */
+function syncWebProtocolOption() {
+  const opt = document.getElementById('conn-proto-web');
+  if (!opt) return;
+  opt.hidden = !state.webAppsOn && document.getElementById('conn-protocol').value !== 'web';
+}
+
+async function loadWebAppsStatus() {
+  try {
+    const res = await apiFetch('api/web-apps');
+    if (res.ok) state.webAppsOn = !!(await res.json()).enabled;
+  } catch (e) {}
+  syncWebProtocolOption();
+}
+
+/** A page's alert, confirm or prompt: asked here, the answer goes back to the page. */
+function answerWebDialog(ws, msg) {
+  setTimeout(() => {
+    let reply;
+    const text = msg.message || '';
+    if (msg.kind === 'confirm' || msg.kind === 'beforeunload') {
+      reply = { accept: window.confirm(text || 'Leave this page?') };
+    } else if (msg.kind === 'prompt') {
+      const answer = window.prompt(text, msg.default || '');
+      reply = answer === null ? { accept: false } : { accept: true, text: answer };
+    } else {
+      window.alert(text);
+      reply = { accept: true };
+    }
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'web_dialog_reply', ...reply }));
+  }, 0);
+}
+
+/** A page's dropdown list, shown by Remote (the headless browser cannot show its own). */
+function showWebSelect(pane, ws, bodyEl, msg) {
+  bodyEl.querySelector('.web-select-menu')?.remove();
+  const canvas = pane.canvas;
+  if (!canvas || !Array.isArray(msg.options)) return;
+  const cr = canvas.getBoundingClientRect();
+  const br = bodyEl.getBoundingClientRect();
+  const scale = cr.width / canvas.width;
+  const menu = document.createElement('div');
+  menu.className = 'web-select-menu';
+  menu.setAttribute('role', 'listbox');
+  let lastGroup = '';
+  msg.options.forEach((o, i) => {
+    if (o.group && o.group !== lastGroup) {
+      const g = document.createElement('div');
+      g.className = 'web-select-group';
+      g.textContent = o.group;
+      menu.appendChild(g);
+    }
+    lastGroup = o.group || '';
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = `web-select-item${o.selected ? ' selected' : ''}`;
+    item.textContent = o.label || '\u00a0';
+    item.disabled = !!o.disabled;
+    item.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'web_select_pick', id: msg.id, index: i, ctx: msg.ctx }));
+      close();
+    });
+    menu.appendChild(item);
+  });
+  const left = cr.left - br.left + (Number(msg.x) || 0) * scale;
+  const top = cr.top - br.top + (Number(msg.y) || 0) * scale;
+  menu.style.left = `${Math.max(4, Math.min(left, br.width - 180))}px`;
+  menu.style.top = `${Math.max(4, top)}px`;
+  menu.style.minWidth = `${Math.max(120, (Number(msg.w) || 0) * scale)}px`;
+  menu.style.maxHeight = `${Math.max(120, br.height - top - 8)}px`;
+  if (br.height - top < 160) {
+    // Not enough room below: open upwards from the dropdown.
+    menu.style.top = '';
+    menu.style.bottom = `${Math.max(4, br.height - top + 4)}px`;
+    menu.style.maxHeight = `${Math.max(120, top - 8)}px`;
+  }
+  const close = () => {
+    menu.remove();
+    document.removeEventListener('pointerdown', outside, true);
+    document.removeEventListener('keydown', onKey, true);
+    canvas.focus();
+  };
+  const outside = (e) => { if (!menu.contains(e.target)) close(); };
+  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close(); } };
+  bodyEl.appendChild(menu);
+  menu.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
+  (menu.querySelector('.selected') || menu.querySelector('.web-select-item'))?.focus();
+  setTimeout(() => {
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', onKey, true);
+  }, 0);
+}
+
+const WEB_NAV_ICONS = {
+  back: '<polyline points="15 18 9 12 15 6"/>',
+  forward: '<polyline points="9 18 15 12 9 6"/>',
+  reload: '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>',
+  home: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>',
+};
+
+/** Back, Forward, Reload and Start page, in a small bar over the web page. */
+function addWebNavBar(pane, ws, bodyEl) {
+  const bar = document.createElement('div');
+  bar.className = 'web-nav-bar';
+  const items = [['back', 'Back'], ['forward', 'Forward'], ['reload', 'Reload'], ['home', 'Start page']];
+  bar.innerHTML = items.map(([a, label]) => `<button type="button" class="web-nav-btn" data-web-nav="${a}" title="${label}" aria-label="${label}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${WEB_NAV_ICONS[a]}</svg></button>`).join('');
+  bar.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-web-nav]');
+    if (!b || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: 'web_nav', action: b.dataset.webNav }));
+    pane.canvas && pane.canvas.focus();
+  });
+  bodyEl.appendChild(bar);
+}
+
+async function loadAdminWebApps() {
+  const body = document.getElementById('admin-webapps-body');
+  if (!body) return;
+  const res = await apiFetch('api/admin/web-apps');
+  if (!res.ok) return;
+  const s = await res.json();
+  body.innerHTML = `
+    <p class="pw-hint" style="margin:0 0 6px;">Web apps open web pages on your network (admin pages, dashboards) inside Remote, without opening their ports to the internet. A browser on a <b>browser host</b> opens the page, and Remote shows it in a pane like a remote desktop. Remote does not include the browser: run one next to Remote, see <a href="https://github.com/Woofson/remote/blob/main/docs/web-apps.md" target="_blank" rel="noopener">the web apps guide</a>.</p>
+    <div class="sec-row">
+      <div class="sec-label">Web apps<div class="pw-hint">${s.enabled ? 'Switched on: the Web connection type is offered.' : 'Off: the Web connection type is hidden and web apps do not open.'}</div></div>
+      <label class="pw-check"><input type="checkbox" id="webapps-enabled" ${s.enabled ? 'checked' : ''}/> <span>Allow web apps</span></label>
+    </div>
+    <div class="sec-row">
+      <div class="sec-label">Browser host<div class="pw-hint">Address of the browser's remote-control port, for example <code>browser:9222</code> in the same Docker setup.</div></div>
+      <div class="sec-field"><input type="text" id="webapps-host" class="form-input mail-wide" value="${escapeHtml(s.browser_host || '')}" placeholder="browser:9222" spellcheck="false" autocomplete="off"/><button type="button" class="btn btn-secondary btn-sm" id="webapps-test-btn" onclick="testWebApps()">Test</button></div>
+    </div>
+    <p class="pw-hint conn-legacy-note">The browser's remote-control port has no password: whoever reaches it can browse your network with it. Make sure only Remote can reach it (same Docker network, port not published, or a firewall rule).</p>
+    <div class="sec-actions">
+      <span class="pw-error" id="webapps-error"></span>
+      <button type="button" class="btn btn-accent btn-sm" onclick="saveWebApps()">Save</button>
+    </div>`;
+}
+
+async function saveWebApps() {
+  const errEl = document.getElementById('webapps-error');
+  errEl.textContent = '';
+  const body = {
+    enabled: document.getElementById('webapps-enabled').checked,
+    browser_host: document.getElementById('webapps-host').value.trim(),
+  };
+  const res = await apiFetch('api/admin/web-apps', { method: 'PUT', body: JSON.stringify(body) });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    errEl.textContent = d.error || 'Could not save';
+    return;
+  }
+  showToast('Web app settings saved', 'success');
+  loadAdminWebApps();
+  loadWebAppsStatus();
+}
+
+async function testWebApps() {
+  const btn = document.getElementById('webapps-test-btn');
+  btn.disabled = true;
+  btn.textContent = 'Testing…';
+  try {
+    const res = await apiFetch('api/admin/web-apps/test', { method: 'POST', body: JSON.stringify({ browser_host: document.getElementById('webapps-host').value.trim() }) });
+    const d = await res.json().catch(() => ({}));
+    showToast(res.ok ? d.message : (d.error || 'The browser host does not answer'), res.ok ? 'success' : 'danger');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Test';
   }
 }
 

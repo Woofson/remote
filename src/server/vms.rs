@@ -155,7 +155,7 @@ fn http_client(fingerprint: Option<&str>) -> Result<(reqwest::Client, Arc<Mutex<
     Ok((builder.build().map_err(|e| e.to_string())?, seen))
 }
 
-fn pinned_tls(fingerprint: Option<Vec<u8>>, seen: Arc<Mutex<Option<String>>>) -> Result<rustls::ClientConfig, String> {
+pub(super) fn pinned_tls(fingerprint: Option<Vec<u8>>, seen: Arc<Mutex<Option<String>>>) -> Result<rustls::ClientConfig, String> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = Pinned { fingerprint, seen, provider: provider.clone() };
     Ok(rustls::ClientConfig::builder_with_provider(provider)

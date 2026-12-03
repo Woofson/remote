@@ -45,6 +45,7 @@ mod share;
 mod access;
 mod transfer;
 mod vms;
+mod webapps;
 
 /// Background jobs of the server (idle virtual machines, #9).
 pub fn spawn_background(state: &AppState) {
@@ -210,6 +211,10 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/connections/:id/power", post(vms::api_vm_power))
         .route("/api/vm-states", get(vms::api_vm_states))
         .route("/api/sessions/active", get(api_active_sessions))
+        .route("/api/web-apps", get(webapps::api_web_apps_status))
+        .route("/api/web-apps/cert", post(webapps::api_web_cert))
+        .route("/api/admin/web-apps", get(webapps::api_get_web_apps).put(webapps::api_set_web_apps))
+        .route("/api/admin/web-apps/test", post(webapps::api_test_web_apps))
         .route("/api/launcher", get(launcher::api_get_launcher))
         .route("/api/admin/launcher", put(launcher::api_set_launcher))
         .route("/api/admin/access", get(access::api_get_access).put(access::api_set_access))
@@ -1506,7 +1511,7 @@ fn apply_connection_recording(state: &AppState, claims: &Claims, conn_id: &str, 
 pub async fn api_create_connection(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(payload): Json<SaveConnectionPayload>,
+    Json(mut payload): Json<SaveConnectionPayload>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let cfg = state.config.read().clone();
     let claims = extract_claims(&state, &headers)?;
@@ -1516,6 +1521,7 @@ pub async fn api_create_connection(
             Json(json!({ "error": "Operator or Admin role required to create connections" })),
         ));
     }
+    webapps::check_web_payload(&mut payload).map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))))?;
     // Pools (#39) are made by admins only: a pool hands its members out to everyone it is shared with.
     if payload.protocol == "pool" {
         if claims.role != "admin" {
@@ -1690,7 +1696,7 @@ pub async fn api_update_connection(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
     headers: HeaderMap,
-    Json(payload): Json<SaveConnectionPayload>,
+    Json(mut payload): Json<SaveConnectionPayload>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let cfg = state.config.read().clone();
     let claims = extract_claims(&state, &headers)?;
@@ -1700,6 +1706,7 @@ pub async fn api_update_connection(
             Json(json!({ "error": "Operator or Admin role required" })),
         ));
     }
+    webapps::check_web_payload(&mut payload).map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))))?;
 
     let mut record = state
         .db
@@ -3009,7 +3016,8 @@ pub async fn ws_tunnel_handler(
         .db
         .session_recording_required(&conn_rec.id, &user.id)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))))?;
-    let recorder = if must_record {
+    // Web apps (#44) cannot be recorded yet: such a session is refused when it starts.
+    let recorder = if must_record && conn_rec.protocol != "web" {
         let audit = {
             let db = state.db.clone();
             let (uid, uname, cid, cname, ip_text) =
@@ -3049,8 +3057,13 @@ pub async fn ws_tunnel_handler(
             conn_name: conn_rec.name.clone(),
             conn_icon: conn_rec.icon.clone(),
             protocol: conn_rec.protocol.clone(),
-            picture_mode: crate::protocols::hub::PictureMode::from_settings(&conn_rec.settings_json),
-            kind: if matches!(conn_rec.protocol.as_str(), "rdp" | "vnc") {
+            // Web apps (#44) arrive as JPEG pictures already: no re-packing on the way.
+            picture_mode: if conn_rec.protocol == "web" {
+                crate::protocols::hub::PictureMode::Lan
+            } else {
+                crate::protocols::hub::PictureMode::from_settings(&conn_rec.settings_json)
+            },
+            kind: if matches!(conn_rec.protocol.as_str(), "rdp" | "vnc" | "web") {
                 crate::protocols::hub::SessionKind::Graphics
             } else {
                 crate::protocols::hub::SessionKind::Terminal
@@ -3114,6 +3127,12 @@ pub async fn ws_tunnel_handler(
     };
 
     let active = state.active.clone();
+    let state_web = state.clone();
+    let web_conn = webapps::WebConn {
+        settings_json: conn_rec.settings_json.clone(),
+        allow_clipboard: conn_rec.allow_clipboard.clone(),
+        view_only: conn_rec.view_only,
+    };
     let active_name = user.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| user.username.clone());
     let active_user = user.id.clone();
     Ok(ws.on_upgrade(move |mut socket| async move {
@@ -3189,6 +3208,10 @@ pub async fn ws_tunnel_handler(
                     port: conn_rec.port,
                 };
                 handle_telnet_session(socket, params, cols, rows).await;
+            }
+            "web" => {
+                let size = (query.width.unwrap_or(1280) as u32, query.height.unwrap_or(720) as u32);
+                webapps::run_session(socket, &state_web, web_conn, &conn_perms, must_record, size).await;
             }
             "vnc" => {
                 let params = VncConnectionParams {

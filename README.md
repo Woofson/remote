@@ -50,6 +50,7 @@ It is a single Rust program with the web interface built in and an embedded SQLi
 - HTTPS built in: a self-signed certificate Remote makes and renews itself, or your own certificate files; plain http is redirected ([guide](docs/https.md)). Off by default, for use behind a reverse proxy.
 - Wake-on-LAN: wake a sleeping machine before connecting, or with the Wake button in the connections list.
 - **Single apps**: a connection can open one Windows program instead of the whole desktop (RemoteApp), with no taskbar or wallpaper around it; apps get their own group on the Home page ([guide](docs/single-apps.md)).
+- **Web apps**: web pages on your network, such as admin pages and dashboards, open in a pane like any session, so their ports stay closed to the internet. A headless browser running next to Remote opens the page in a private window per session and Remote shows it as a picture; only the connection's own site opens. Off until an admin switches it on ([guide](docs/web-apps.md)).
 - Virtual machines on Proxmox: see whether the machine behind a connection is running, start it automatically when someone connects, shut it down or pause it when nobody uses it (also in pools), and start, shut down, reboot or force stop it from the connections list (admins, and users they allow). Uses an API token with only the rights it needs ([guide](docs/virtual-machines.md)).
 - Connection pools: several equivalent machines (terminal servers, desktops) behind one entry. Remote opens the one with the fewest open sessions, skips machines that do not answer, can keep each user on the same machine, and wakes one with Wake-on-LAN when all are off. Normal users see only the pool.
 - Phones and tablets: touchpad or touchscreen mode, pinch to zoom, and a key bar with Esc, Tab, Ctrl, Alt, Win, arrows, F-keys and Ctrl+Alt+Del.
@@ -133,7 +134,7 @@ Settings live in `config.toml` in the working directory. Start from `config.exam
 | `[recording]` | `dir`, `keep_days`, `max_total_gb` for session recordings |
 | `[tls]` | `mode` (`off`, `self-signed`, `files`), `cert_file`, `key_file`, `names`: built-in https, see [docs/https.md](docs/https.md) |
 
-Two-factor requirements, login lifetime and idle timeout are set under **Admin > Security**, the mail server under **Admin > Email**, directory sign-in under **Admin > Directory** and Proxmox servers under **Admin > Virtual machines**. They are stored in the database.
+Two-factor requirements, login lifetime and idle timeout are set under **Admin > Security**, the mail server under **Admin > Email**, directory sign-in under **Admin > Directory**, Proxmox servers under **Admin > Virtual machines** and the browser host for web apps under **Admin > Web apps**. They are stored in the database.
 
 ### Behind a reverse proxy
 

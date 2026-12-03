@@ -108,6 +108,7 @@ Browsers only allow copying to the clipboard, the microphone in remote desktops 
 | :--- | :--- |
 | Virtual machines on Proxmox: power state, start on connect, shut down or pause when idle, users starting their own VM | [virtual-machines.md](virtual-machines.md) |
 | Single apps: one Windows program instead of the whole desktop, under Apps on the Home page | [single-apps.md](single-apps.md) |
+| Web apps: web pages on your network (admin pages, dashboards) in a pane, without opening their ports | [web-apps.md](web-apps.md) (off until switched on in Admin > Web apps) |
 | Pools: several machines behind one entry, with load balancing | Connection editor, protocol *Pool* (admins) |
 | Wake-on-LAN before connecting | Connection editor, Power tab |
 | Session recording | Connection editor, Access tab, or per group (admins); `[recording]` in `config.toml` |

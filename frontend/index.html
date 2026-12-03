@@ -1034,6 +1034,7 @@
                   <option value="rdp">RDP (Windows Desktop)</option>
                   <option value="local_pty">Local PTY (Shell)</option>
                   <option value="pool" id="conn-proto-pool">Pool (several machines)</option>
+                  <option value="web" id="conn-proto-web">Web app (web page)</option>
                 </select>
               </div>
               <!-- Pool (#39): several equivalent machines behind one entry -->
@@ -1056,6 +1057,18 @@
                 <label style="font-size: 11px; font-weight: 600;">Port *</label>
                 <input type="number" id="conn-port" class="form-input" value="22" />
               </div>
+            </div>
+
+            <!-- Web app (#44): a web page opened by the browser host -->
+            <div class="form-group" id="group-web" style="display: none;">
+              <label for="conn-web-url" style="font-size: 11px; font-weight: 600;">Web address *</label>
+              <input type="text" id="conn-web-url" class="form-input" placeholder="https://10.0.0.5:8006" spellcheck="false" autocomplete="off" oninput="onWebUrlChanged()" />
+              <input type="hidden" id="conn-web-cert" />
+              <div class="web-cert-row">
+                <button type="button" class="btn btn-secondary btn-sm" id="conn-web-cert-btn" onclick="checkWebCert()">Check certificate</button>
+                <span class="pw-hint" id="conn-web-cert-note"></span>
+              </div>
+              <p class="pw-hint">The browser host opens this page and Remote shows it here as a picture. Only pages on this address open; links to other sites are blocked. The web app's own login stays as it is.</p>
             </div>
 
             <!-- Local shell: which installed shell to start -->
@@ -1412,6 +1425,7 @@
             <button type="button" class="panel-nav-btn" data-panel-page="security" data-keywords="security two-factor 2fa totp authenticator session timeout idle lock lifetime expiry policy">Security</button>
             <button type="button" class="panel-nav-btn" data-panel-page="directory" data-keywords="directory ldap active directory ad domain sign-in login groups bind service account">Directory</button>
             <button type="button" class="panel-nav-btn" data-panel-page="vms" data-keywords="virtual machines vm vdi proxmox power start stop shut down reboot hypervisor api token certificate">Virtual machines</button>
+            <button type="button" class="panel-nav-btn" data-panel-page="webapps" data-keywords="web apps web pages browser host chromium headless dashboards admin pages proxy">Web apps</button>
             <button type="button" class="panel-nav-btn" data-panel-page="email" data-keywords="email mail smtp password reset forgot notifications sender public address">Email</button>
             <button type="button" class="panel-nav-btn" data-panel-page="branding" data-keywords="branding login lock screen logo title welcome wallpaper background accent colour color reset default">Branding</button>
             <button type="button" class="panel-nav-btn" data-panel-page="server" data-keywords="server settings secret key backup oidc sso password policy upload config status version">Server</button>
@@ -1503,6 +1517,10 @@
             <section class="panel-page" data-page="vms">
               <div class="panel-page-header"><h3>Virtual machines</h3><button class="btn btn-accent btn-sm" onclick="openVmServerForm(null)">+ Add Proxmox server</button></div>
               <div id="admin-vms-body"></div>
+            </section>
+            <section class="panel-page" data-page="webapps">
+              <div class="panel-page-header"><h3>Web apps</h3></div>
+              <div id="admin-webapps-body"></div>
             </section>
             <section class="panel-page" data-page="email">
               <div class="panel-page-header"><h3>Email</h3></div>

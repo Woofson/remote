@@ -16,7 +16,7 @@ const FORMAT: &str = "remote-connections";
 const VERSION: u64 = 1;
 /// Largest import file (uploaded icons are inside it).
 pub const MAX_IMPORT: usize = 64 * 1024 * 1024;
-const PROTOCOLS: &[&str] = &["rdp", "vnc", "ssh", "telnet", "local_pty", "pool"];
+const PROTOCOLS: &[&str] = &["rdp", "vnc", "ssh", "telnet", "local_pty", "pool", "web"];
 const MIN_PASSPHRASE: usize = 10;
 /// Encrypted with the passphrase key, to tell a wrong passphrase apart from a damaged file.
 const CHECK_TEXT: &str = "remote-connections";
