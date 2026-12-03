@@ -15,13 +15,15 @@
 
 Remote is a web gateway for remote access. You open RDP and VNC desktops, SSH and Telnet terminals, and shells on the server itself in your browser, side by side in one workspace. Nothing needs to be installed on the computer you work from.
 
-It also works as a small VDI: a Home page with each person's desktops and apps as tiles, single Windows apps without the desktop around them, and virtual machines that start when someone connects and shut down or pause when nobody uses them.
+It also works as a small VDI: a Home page with each person's desktops and apps as tiles, single Windows apps without the desktop around them, and virtual machines that start when someone connects and shut down or pause when nobody uses them. Web pages on your network, such as admin pages and dashboards, open as web apps in the same workspace, so their ports stay closed to the internet.
 
 It is a single Rust program with the web interface built in and an embedded SQLite database.
 
 | Home page | Single apps |
 | :---: | :---: |
 | ![Home page with pinned, desktop, app and terminal tiles](assets/screenshots/home.webp) | ![A single Windows app (Notepad) without the desktop around it](assets/screenshots/single-app.webp) |
+| **Web apps** | **Who is using what** |
+| ![A dashboard from the local network opened as a web app in a pane, in dark mode](assets/screenshots/web-app.webp) | ![Connections list with an In use badge and who is using it](assets/screenshots/in-use.webp) |
 | **Connections** | **Themes** |
 | ![Connections list with icons, tags and assignments](assets/screenshots/connections.webp) | ![Theme picker in Settings](assets/screenshots/themes.webp) |
 | **Who has access** | **Assign many at once** |

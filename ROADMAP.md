@@ -45,6 +45,9 @@ Day-to-day planning lives in [GitHub Issues](https://github.com/Woofson/remote/i
 - Export and import of connections between installations; assigning connections from a user or group and many at once.
 - Legacy RDP for Windows XP and Server 2003, with sound, drives and clipboard ([#42](https://github.com/Woofson/remote/issues/42)).
 - Own groups with names and icons on the Home page ([#43](https://github.com/Woofson/remote/issues/43)).
+- Who is using what: In use badges, and fewer panes move their sessions instead of hiding them ([#45](https://github.com/Woofson/remote/issues/45)).
+- Web apps: LAN web pages in a pane through a headless browser host, with light and dark ([#44](https://github.com/Woofson/remote/issues/44), first step).
+- View only enforced by the server for every protocol ([#46](https://github.com/Woofson/remote/issues/46)).
 
 ---
 
@@ -61,7 +64,7 @@ Builds on the Proxmox integration (#9), pools (#39), the Home page (#10), tabs (
 
 ## Later
 
-- **Web proxy** for homelab web interfaces such as Proxmox, TrueNAS and Portainer ([#2](https://github.com/Woofson/remote/issues/2)).
+- **Web apps, continued**: keep a web app's login per user, pass the Remote username to apps with header sign-in, several pages in one session ([#44](https://github.com/Woofson/remote/issues/44)).
 - **Session limits**: maximum concurrent sessions per user or connection, time-of-day access windows.
 - **Richer audit log**: session duration, client IP, disconnect reason, clipboard and file transfer records.
 - **Accounts**: passkeys and hardware keys.

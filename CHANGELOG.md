@@ -6,6 +6,24 @@ All notable changes to Remote are documented here. The project follows [Semantic
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-03
+
+### Upgrading from 0.28.0
+- Nothing to do. New settings are created automatically; nothing changes for anyone until they use the new options.
+- Reload open browser tabs once (Ctrl+F5).
+- Web apps are off until an admin switches them on. They need a headless browser running next to Remote; see the [web apps guide](docs/web-apps.md) (Docker Compose users: uncomment the `browser` service in `docker-compose.yml`).
+
+### Added
+- **Web apps** (#44): web pages on your network, such as admin pages, dashboards and inventory apps, open in a pane, a tab or a floating window like any session, so their ports stay closed to the internet. A headless browser on a browser host (an existing image such as `chromedp/headless-shell`, next to Remote or on another machine) opens the page in a private window per session, and Remote shows it as a picture with mouse, keyboard, scrolling, copy and paste. Only the connection's own site opens (links elsewhere are blocked with a notice), downloads are off, pages opened in a new window show in the same pane, dropdown lists open as a Remote menu (easy on phones) and page dialogs appear as your browser's own. Self-signed certificates are trusted per connection by fingerprint and checked before every session. **Admin > Web apps**: on/off (off by default), browser host and a Test button. Web apps show under Apps on the Home page. ([guide](docs/web-apps.md))
+- **Light or dark web apps**: per web app, *Follow Remote* (default, switches along with your Remote theme), *Light*, *Dark* (the page's own dark mode) or *Force dark* (also pages without one).
+- **Who is using what** (#45): an *In use* badge on Home tiles and in the Connections window when someone has a session open; green when all of them are yours. Admins and the connection's owner see who and for how long (hover, or tap on touch screens); others only see how many. Also tells you when you have a session open in another tab or device. A pool adds up its machines.
+
+### Changed
+- **Fewer panes no longer hide sessions** (#45): switching to a layout with fewer panes moves the sessions of the panes that disappear into the remaining panes as tabs (pane 3 to pane 1, pane 4 to pane 2), live and without reconnecting, with a short note. They used to keep running out of sight.
+
+### Security
+- **View only is enforced by the server** (#46): for every connection type (RDP, VNC, SSH, Telnet, local shell, web apps), a view-only connection now only passes messages that change how the session is seen (size, redraw, scrolling a web app). Keys, mouse, pasting, terminal input and microphone sound are dropped on the server, whatever the browser sends; guests on a shared view-only session get no control either, even through a control link. Before, only the browser page blocked input.
+
 ## [0.28.0] - 2026-12-02
 
 ### Upgrading from 0.27.0
