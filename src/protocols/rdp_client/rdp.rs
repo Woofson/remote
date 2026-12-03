@@ -50,10 +50,13 @@ use super::config::{Config, RDCleanPathConfig, Transport};
 
 #[derive(Debug)]
 pub enum RdpOutputEvent {
+    /// Remote change: the pixels of the changed area only (`area`: left, top, width, height),
+    /// on a screen of `width` x `height`.
     Image {
         buffer: Vec<u32>,
         width: NonZeroU16,
         height: NonZeroU16,
+        area: (u16, u16, u16, u16),
     },
     ConnectionFailure(ironrdp_connector::ConnectorError),
     PointerDefault,
@@ -91,6 +94,20 @@ pub enum RdpInputEvent {
     RefreshScreen,
     /// Remote addition (#11): bring back the minimised windows of a RemoteApp session.
     RestoreAppWindows,
+    /// Remote addition (#50): the app bar acts on one window.
+    AppWindow { id: u32, action: AppWindowAction },
+    /// Remote addition (#50): start another program in this RemoteApp session.
+    AppLaunch(crate::protocols::rdp_remote_app::AppSpec),
+}
+
+/// What the app bar does with a window (#50).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppWindowAction {
+    /// Bring it to the front.
+    Activate,
+    /// Bring it back from minimised, then to the front.
+    Restore,
+    Minimize,
 }
 
 // ── RdpClient ─────────────────────────────────────────────────────────────────
@@ -247,7 +264,7 @@ impl RdpClient {
                 &mut self.input_event_receiver,
                 self.config.fake_events_interval,
                 self.config.channels.remote_app,
-                self.config.channels.remote_app_minimized.clone(),
+                self.config.channels.remote_app_windows.clone(),
             )
             .await
             {
@@ -781,7 +798,79 @@ enum RdpControlFlow {
     TerminatedGracefully(GracefulDisconnectReason),
 }
 
+/// Remote addition (#11): Client Activate PDU (MS-RDPERP 2.2.2.6.1), the window gets focus.
+fn activate_pdu(id: u32) -> Vec<u8> {
+    let mut pdu = vec![0x02, 0x00, 0x09, 0x00];
+    pdu.extend_from_slice(&id.to_le_bytes());
+    pdu.push(1);
+    pdu
+}
+
+const SC_MINIMIZE: u16 = 0xF020;
+const SC_RESTORE: u16 = 0xF120;
+
+/// Remote addition (#11): Client System Command PDU (MS-RDPERP 2.2.2.7.1).
+fn syscommand_pdu(id: u32, command: u16) -> Vec<u8> {
+    let mut pdu = vec![0x04, 0x00, 0x0A, 0x00];
+    pdu.extend_from_slice(&id.to_le_bytes());
+    pdu.extend_from_slice(&command.to_le_bytes());
+    pdu
+}
+
 /// Remote addition (#11): RemoteApp channel messages ("rail"), ready to write.
+/// Remote addition: a Save Session Info PDU carrying a logon notice whose kind the engine does
+/// not know (MS-RDPBCGR 2.2.10.1.1.4.1.1), as (kind, data). The engine refuses such a PDU and
+/// would end the session, although it is only information.
+fn unreadable_logon_notice(frame: &[u8]) -> Option<(u32, u32)> {
+    let u16le = |at: usize| frame.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32le = |at: usize| frame.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    // TPKT (4), X.224 data (3), MCS Send Data Indication: type, initiator, channel, flags, length.
+    if frame.first() != Some(&3) || frame.get(7).map(|b| b >> 2) != Some(26) {
+        return None;
+    }
+    let len_at = 7 + 1 + 2 + 2 + 1;
+    let mut at = len_at + if frame.get(len_at)? & 0x80 != 0 { 2 } else { 1 };
+    // Share Control Header: data PDU (type 7).
+    if u16le(at + 2)? & 0x0F != 7 {
+        return None;
+    }
+    at += 6;
+    // Share Data Header: Save Session Info (0x26), not compressed.
+    if *frame.get(at + 8)? != 0x26 || frame.get(at + 9)? & 0x20 != 0 {
+        return None;
+    }
+    at += 12;
+    // Logon Info Extended (infoType 3) with the logon errors field.
+    if u32le(at)? != 3 {
+        return None;
+    }
+    at += 4;
+    let fields = u32le(at + 2)?;
+    at += 6;
+    if fields & 0x2 == 0 {
+        return None;
+    }
+    if fields & 0x1 != 0 {
+        at += 4 + u32le(at)? as usize;
+    }
+    let kind = u32le(at + 4)?;
+    let data = u32le(at + 8)?;
+    // Kinds the engine reads itself.
+    if (0xFFFF_FFF8..=0xFFFF_FFFF).contains(&kind) {
+        return None;
+    }
+    Some((kind, data))
+}
+
+/// Remote addition: widens `area` (left, top, right, bottom; right and bottom exclusive) to
+/// also cover `add`.
+fn grow_area(area: &mut Option<(usize, usize, usize, usize)>, add: (usize, usize, usize, usize)) {
+    *area = Some(match *area {
+        None => add,
+        Some(a) => (a.0.min(add.0), a.1.min(add.1), a.2.max(add.2), a.3.max(add.3)),
+    });
+}
+
 fn rail_frame(active_stage: &mut ironrdp_session::ActiveStage, pdus: Vec<Vec<u8>>) -> SessionResult<Vec<u8>> {
     let messages = pdus
         .into_iter()
@@ -798,12 +887,13 @@ async fn active_session(
     input_event_receiver: &mut mpsc::UnboundedReceiver<RdpInputEvent>,
     fake_events_interval: Option<Duration>,
     remote_app: bool,
-    minimized_hook: Option<super::config::MinimizedHook>,
+    windows_hook: Option<super::config::AppWindowsHook>,
 ) -> SessionResult<RdpControlFlow> {
     let (mut reader, mut writer) = split_tokio_framed(framed);
     // Remote addition (#11): in a RemoteApp session, blank the picture outside the app's windows.
     let mut windows = remote_app.then(super::rail_windows::WindowTracker::new);
-    let mut minimized_seen = 0usize;
+    // Remote addition (#50): what the app bar was last told.
+    let mut bar_seen: Option<(Vec<super::rail_windows::BarWindow>, Option<u32>)> = None;
     let desktop_size = connection_result.desktop_size;
     let mut image = DecodedImage::new(PixelFormat::RgbA32, desktop_size.width, desktop_size.height);
 
@@ -837,15 +927,34 @@ async fn active_session(
     // Remote addition (#42): bitmap tiles stored wider than they are drawn (XP, Server 2003).
     let mut stride = super::bitmap_stride::BitmapStride::default();
 
+    // Remote change: the screen size the browser side last got; a new size sends everything.
+    let mut sent_size = (0u16, 0u16);
+    // Where the pointer was when the picture around it was last sent (app sessions keep a
+    // small area around it unblanked).
+    let mut blanked_pointer = last_mouse_pos;
+
     let disconnect_reason = 'outer: loop {
+        // Remote change: the part of the picture changed in this round (left, top, right, bottom).
+        let mut changed: Option<(usize, usize, usize, usize)> = None;
         let mut windows_changed = false;
-        let mut outputs = tokio::select! {
+        // Remote addition (#50): Remote activated a window; only the app bar needs telling.
+        let mut bar_changed = false;
+        let outputs = tokio::select! {
             frame = reader.read_pdu() => {
                 let (action, payload) = frame.map_err(|e| ironrdp_session::custom_err!("read frame", e))?;
                 trace!(?action, frame_length = payload.len(), "Frame received");
                 if let Some(tracker) = windows.as_mut() {
                     windows_changed = action == ironrdp_pdu::Action::FastPath && tracker.feed(&payload);
                 }
+                // Remote addition: a logon notice the engine cannot read (Windows telling about
+                // another session of the account) is noted and skipped instead of ending the session.
+                let notice = (action == ironrdp_pdu::Action::X224).then(|| unreadable_logon_notice(&payload)).flatten();
+                if let Some((kind, data)) = notice {
+                    info!(kind = format_args!("{kind:#010x}"), data = format_args!("{data:#010x}"), "Windows sent a logon notice (this account may have another session)");
+                }
+                if notice.is_some() {
+                    Vec::new()
+                } else {
                 match (action == ironrdp_pdu::Action::FastPath).then(|| stride.fix(&payload)).flatten() {
                     Some(frames) => {
                         let mut outs = Vec::new();
@@ -861,6 +970,7 @@ async fn active_session(
                             return Err(e);
                         }
                     },
+                }
                 }
             }
             input_event = input_event_receiver.recv() => {
@@ -879,7 +989,17 @@ async fn active_session(
                         let (width, height) = MonitorLayoutEntry::adjust_display_size(width, height);
                         debug!(width, height, "Adjusted display size");
                         if let Some(response_frame) = active_stage.encode_resize(width, height, Some(scale_factor), physical_size) {
-                            vec![ActiveStageOutput::ResponseFrame(response_frame?)]
+                            let mut outs = vec![ActiveStageOutput::ResponseFrame(response_frame?)];
+                            // Remote addition (#50): an app session's work area follows the new size
+                            // (maximised windows stay clear of the app bar).
+                            if windows.is_some() {
+                                let pdus = crate::protocols::rdp_remote_app::work_area_messages(
+                                    u16::try_from(width).unwrap_or(u16::MAX),
+                                    u16::try_from(height).unwrap_or(u16::MAX),
+                                );
+                                outs.push(ActiveStageOutput::ResponseFrame(rail_frame(&mut active_stage, pdus)?));
+                            }
+                            outs
                         } else {
                             // TODO(#271): use the "auto-reconnect cookie": https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/15b0d1c9-2891-4adb-a45e-deb4aeeeab7c
                             debug!("Reconnecting with new size");
@@ -908,10 +1028,11 @@ async fn active_session(
                         }
                         let mut outputs = Vec::new();
                         if let Some(id) = activate {
-                            let mut pdu = vec![0x02, 0x00, 0x09, 0x00];
-                            pdu.extend_from_slice(&id.to_le_bytes());
-                            pdu.push(1);
-                            outputs.push(ActiveStageOutput::ResponseFrame(rail_frame(&mut active_stage, vec![pdu])?));
+                            if let Some(t) = windows.as_mut() {
+                                t.note_activated(id);
+                                bar_changed = true;
+                            }
+                            outputs.push(ActiveStageOutput::ResponseFrame(rail_frame(&mut active_stage, vec![activate_pdu(id)])?));
                         }
                         outputs.extend(active_stage.process_fastpath_input(&mut image, &events)?);
                         outputs
@@ -962,6 +1083,33 @@ async fn active_session(
                             Vec::new()
                         }
                     }
+                    RdpInputEvent::AppWindow { id, action } => {
+                        let pdus = match action {
+                            AppWindowAction::Activate => vec![activate_pdu(id)],
+                            AppWindowAction::Restore => vec![syscommand_pdu(id, SC_RESTORE), activate_pdu(id)],
+                            AppWindowAction::Minimize => vec![syscommand_pdu(id, SC_MINIMIZE)],
+                        };
+                        if action != AppWindowAction::Minimize {
+                            if let Some(t) = windows.as_mut() {
+                                t.note_activated(id);
+                                bar_changed = true;
+                            }
+                        }
+                        if windows.is_some() {
+                            vec![ActiveStageOutput::ResponseFrame(rail_frame(&mut active_stage, pdus)?)]
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    RdpInputEvent::AppLaunch(app) => {
+                        if windows.is_some() {
+                            info!(program = %app.program, "RemoteApp: starting another program in the session");
+                            let pdu = crate::protocols::rdp_remote_app::exec_message(&app);
+                            vec![ActiveStageOutput::ResponseFrame(rail_frame(&mut active_stage, vec![pdu])?)]
+                        } else {
+                            Vec::new()
+                        }
+                    }
                     RdpInputEvent::RestoreAppWindows => {
                         // Client System Command PDU (MS-RDPERP 2.2.2.6.1): SC_RESTORE per window.
                         let ids = windows.as_ref().map(|t| t.minimized()).unwrap_or_default();
@@ -970,12 +1118,7 @@ async fn active_session(
                         } else {
                             let pdus = ids
                                 .iter()
-                                .map(|id| {
-                                    let mut pdu = vec![0x04, 0x00, 0x0A, 0x00];
-                                    pdu.extend_from_slice(&id.to_le_bytes());
-                                    pdu.extend_from_slice(&0xF120u16.to_le_bytes());
-                                    pdu
-                                })
+                                .map(|id| syscommand_pdu(*id, SC_RESTORE))
                                 .collect();
                             vec![ActiveStageOutput::ResponseFrame(rail_frame(&mut active_stage, pdus)?)]
                         }
@@ -1063,24 +1206,17 @@ async fn active_session(
             }
         };
 
-        if windows_changed {
-            if let (Some(tracker), Some(hook)) = (windows.as_ref(), minimized_hook.as_ref()) {
-                let n = tracker.minimized().len();
-                if n != minimized_seen {
-                    minimized_seen = n;
-                    (hook.0)(n);
+        if windows_changed || bar_changed {
+            if let (Some(tracker), Some(hook)) = (windows.as_mut(), windows_hook.as_ref()) {
+                for (id, icon) in tracker.take_icons() {
+                    (hook.0)(super::config::AppWindowsEvent::Icon { id, icon });
+                }
+                let now = (tracker.bar_windows(), tracker.active());
+                if bar_seen.as_ref() != Some(&now) {
+                    (hook.0)(super::config::AppWindowsEvent::List { windows: now.0.clone(), active: now.1 });
+                    bar_seen = Some(now);
                 }
             }
-        }
-
-        // A window moved or closed without new pixels: send the picture again, blanked.
-        if windows_changed && !outputs.iter().any(|o| matches!(o, ActiveStageOutput::GraphicsUpdate(_))) {
-            outputs.push(ActiveStageOutput::GraphicsUpdate(ironrdp_pdu::geometry::InclusiveRectangle {
-                left: 0,
-                top: 0,
-                right: image.width().saturating_sub(1),
-                bottom: image.height().saturating_sub(1),
-            }));
         }
 
         for out in outputs {
@@ -1089,30 +1225,16 @@ async fn active_session(
                     .write_all(&frame)
                     .await
                     .map_err(|e| ironrdp_session::custom_err!("write response", e))?,
-                ActiveStageOutput::GraphicsUpdate(_region) => {
-                    let mut buffer: Vec<u32> = image
-                        .data()
-                        .chunks_exact(4)
-                        .map(|pixel| {
-                            let r = pixel[0];
-                            let g = pixel[1];
-                            let b = pixel[2];
-                            u32::from_be_bytes([0, r, g, b])
-                        })
-                        .collect();
-                    if let Some(tracker) = windows.as_mut() {
-                        tracker.blank_outside(&mut buffer, image.width(), image.height(), last_mouse_pos);
-                    }
-                    output_event_sender
-                        .send(RdpOutputEvent::Image {
-                            buffer,
-                            width: NonZeroU16::new(image.width())
-                                .ok_or_else(|| ironrdp_session::general_err!("width is zero"))?,
-                            height: NonZeroU16::new(image.height())
-                                .ok_or_else(|| ironrdp_session::general_err!("height is zero"))?,
-                        })
-                        .await
-                        .map_err(|e| ironrdp_session::custom_err!("output_event_sender", e))?;
+                ActiveStageOutput::GraphicsUpdate(region) => {
+                    grow_area(
+                        &mut changed,
+                        (
+                            usize::from(region.left),
+                            usize::from(region.top),
+                            usize::from(region.right) + 1,
+                            usize::from(region.bottom) + 1,
+                        ),
+                    );
                 }
                 ActiveStageOutput::PointerDefault => {
                     output_event_sender
@@ -1194,7 +1316,84 @@ async fn active_session(
                 ActiveStageOutput::Terminate(reason) => break 'outer reason,
             }
         }
+
+        // Remote change: send only the part of the picture that changed, not the whole screen.
+        let (width, height) = (image.width(), image.height());
+        if sent_size != (width, height) {
+            sent_size = (width, height);
+            changed = Some((0, 0, usize::from(width), usize::from(height)));
+        }
+        if let Some(tracker) = windows.as_mut() {
+            // A window moved or closed: the rows whose blanking changed.
+            if let Some((top, bottom)) = tracker.update_mask(width, height) {
+                grow_area(&mut changed, (0, top, usize::from(width), bottom));
+            }
+            // The unblanked area around the pointer moved.
+            if blanked_pointer != last_mouse_pos {
+                grow_area(&mut changed, super::rail_windows::WindowTracker::pointer_area(blanked_pointer));
+                grow_area(&mut changed, super::rail_windows::WindowTracker::pointer_area(last_mouse_pos));
+                blanked_pointer = last_mouse_pos;
+            }
+        }
+        if let Some((left, top, right, bottom)) = changed {
+            let (iw, ih) = (usize::from(width), usize::from(height));
+            let (right, bottom) = (right.min(iw), bottom.min(ih));
+            if left < right && top < bottom {
+                let aw = right - left;
+                let data = image.data();
+                let mut buffer: Vec<u32> = Vec::with_capacity(aw * (bottom - top));
+                for y in top..bottom {
+                    let start = (y * iw + left) * 4;
+                    buffer.extend(
+                        data[start..start + aw * 4]
+                            .chunks_exact(4)
+                            .map(|p| u32::from_be_bytes([0, p[0], p[1], p[2]])),
+                    );
+                }
+                if let Some(tracker) = windows.as_mut() {
+                    tracker.blank_area(&mut buffer, (left, top, aw), height, last_mouse_pos);
+                }
+                // Positions fit: they are within the screen, whose size is a u16.
+                let area = (left as u16, top as u16, aw as u16, (bottom - top) as u16);
+                output_event_sender
+                    .send(RdpOutputEvent::Image {
+                        buffer,
+                        width: NonZeroU16::new(width).ok_or_else(|| ironrdp_session::general_err!("width is zero"))?,
+                        height: NonZeroU16::new(height)
+                            .ok_or_else(|| ironrdp_session::general_err!("height is zero"))?,
+                        area,
+                    })
+                    .await
+                    .map_err(|e| ironrdp_session::custom_err!("output_event_sender", e))?;
+            }
+        }
     };
 
     Ok(RdpControlFlow::TerminatedGracefully(disconnect_reason))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Save Session Info PDU as Windows sent it when the account had another session,
+    /// with the notice's kind and data at the end.
+    fn logon_notice(kind: u32, data: u32) -> Vec<u8> {
+        let mut f = hex::decode(concat!("0300002e02f08068000103eb7020", "20001700ea03", "ea0301000001200026000000", "03000000", "120002000000", "08000000")).unwrap();
+        f.extend_from_slice(&kind.to_le_bytes());
+        f.extend_from_slice(&data.to_le_bytes());
+        f
+    }
+
+    #[test]
+    fn logon_notices_the_engine_cannot_read_are_recognised() {
+        assert_eq!(unreadable_logon_notice(&logon_notice(0x0000_0003, 0x2)), Some((3, 2)));
+        // Kinds the engine knows are left to it.
+        assert_eq!(unreadable_logon_notice(&logon_notice(0xFFFF_FFFE, 0x2)), None);
+        // Other PDUs are not touched.
+        let mut other = logon_notice(3, 2);
+        other[28] = 0x1F; // another kind of data PDU
+        assert_eq!(unreadable_logon_notice(&other), None);
+        assert_eq!(unreadable_logon_notice(&[0x03, 0x00]), None);
+    }
 }

@@ -1130,6 +1130,7 @@
                   <button type="button" class="btn btn-secondary btn-sm" onclick="openIconPicker()">Choose…</button>
                   <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('conn-icon-file').click()">Upload</button>
                   <button type="button" class="btn btn-secondary btn-sm" onclick="setConnIcon('')" title="Use the protocol icon">Default</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="conn-icon-app" hidden onclick="useAppIcon()" title="The icon of the program this app opens, as Windows showed it">Program icon</button>
                   <input type="file" id="conn-icon-file" accept="image/png,image/jpeg,image/webp" style="display:none;" onchange="uploadConnIcon(event)" />
                 </div>
               </div>

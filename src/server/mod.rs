@@ -3141,6 +3141,44 @@ pub async fn ws_tunnel_handler(
     };
     let active_name = user.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| user.username.clone());
     let active_user = user.id.clone();
+    // Several apps in one Windows session (#50): another app connection on the same machine
+    // and Windows account may be started in this session, if the user may open it.
+    let app_launcher: Option<crate::protocols::rdp::AppLauncher> = (conn_rec.protocol == "rdp").then(|| {
+        let (state, claims) = (state.clone(), claims.clone());
+        let account = windows_account_of(&conn_rec.host, conn_rec.port, conn_rec.username.as_deref(), &conn_rec.settings_json);
+        let (session_name, session_recorded) = (conn_rec.name.clone(), must_record);
+        let ip_text = ip.as_opt().map(str::to_string);
+        let check = move |id: &str| -> Result<crate::protocols::rdp_remote_app::AppSpec, String> {
+            let authz = authorize_connection(&state, &claims, id, "Connect").map_err(|_| "You do not have access to that app.".to_string())?;
+            let c = &authz.conn;
+            let settings = serde_json::from_str::<Value>(&c.settings_json).unwrap_or(Value::Null);
+            let program = (c.protocol == "rdp")
+                .then(|| rdp_app_text(&settings, "app_program"))
+                .flatten()
+                .ok_or_else(|| format!("{} opens a whole desktop, not an app.", c.name))?;
+            if windows_account(c) != account {
+                return Err(format!("{} is on another machine or Windows account, so it opens in its own session.", c.name));
+            }
+            if c.view_only {
+                return Err(format!("{} is view only, so it opens in its own session.", c.name));
+            }
+            if !session_recorded && state.db.session_recording_required(&c.id, &authz.user.id).unwrap_or(true) {
+                return Err(format!("{} is recorded, so it opens in its own session.", c.name));
+            }
+            state.db.log_audit(
+                Some(&authz.user.id),
+                &authz.user.username,
+                "CONNECT",
+                Some(&c.id),
+                Some(&c.name),
+                Some(&format!("Protocol: rdp (app started in the open session of {session_name})")),
+                ip_text.as_deref(),
+            );
+            let folder = rdp_app_text(&settings, "app_folder").unwrap_or_default();
+            Ok(crate::protocols::rdp_remote_app::AppSpec::parse(&program, &folder))
+        };
+        Arc::new(check) as crate::protocols::rdp::AppLauncher
+    });
     Ok(ws.on_upgrade(move |mut socket| async move {
         // Counted as open until this session ends (how busy pool members are, #39; who is
         // using a connection, #45).
@@ -3350,6 +3388,7 @@ pub async fn ws_tunnel_handler(
                         None
                     },
                     keyboard_layout,
+                    app_launcher: app_program.is_some().then_some(app_launcher).flatten(),
                     app_program,
                     app_folder,
                 };
@@ -3419,6 +3458,22 @@ pub async fn static_file_handler(uri: axum::http::Uri) -> Response {
 }
 
 /// A single-app setting (#11): trimmed, non-empty, at most 512 characters, no line breaks.
+/// The machine and Windows account an RDP connection signs in to (#50): host, port, user and
+/// domain, without case. Apps with the same account share one Windows session.
+fn windows_account(c: &ConnectionRecord) -> (String, u16, String, String) {
+    windows_account_of(&c.host, c.port, c.username.as_deref(), &c.settings_json)
+}
+
+fn windows_account_of(host: &str, port: u16, username: Option<&str>, settings_json: &str) -> (String, u16, String, String) {
+    let settings = serde_json::from_str::<Value>(settings_json).unwrap_or(Value::Null);
+    let raw = username.unwrap_or("").trim();
+    let (domain, user) = match raw.split_once('\\') {
+        Some((d, u)) => (d.to_string(), u.to_string()),
+        None => (settings.get("domain").and_then(|v| v.as_str()).unwrap_or("").trim().to_string(), raw.to_string()),
+    };
+    (host.trim().to_lowercase(), port, user.to_lowercase(), domain.to_lowercase())
+}
+
 fn rdp_app_text(settings: &Value, key: &str) -> Option<String> {
     settings
         .get(key)

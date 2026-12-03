@@ -7,6 +7,9 @@
 //! This tracker reads those orders, and the picture sent to the browser is blanked outside
 //! the visible windows, so moved and closed windows leave no trails.
 //!
+//! It also keeps what the app bar in the browser shows (#50): each window's title, whether it
+//! is minimised, its icon, and which window is active (desktop orders, MS-RDPERP 2.2.1.3.3).
+//!
 //! Only reading: the frames are passed on to the session unchanged.
 
 use std::collections::HashMap;
@@ -16,6 +19,16 @@ const ALT_SECONDARY: u8 = 0x02;
 const ORDER_WINDOW: u8 = 0x0B;
 
 const TYPE_WINDOW: u32 = 0x0100_0000;
+const TYPE_DESKTOP: u32 = 0x0400_0000;
+const DESKTOP_NONE: u32 = 0x0000_0001;
+const DESKTOP_ZORDER: u32 = 0x0000_0010;
+const DESKTOP_ACTIVEWND: u32 = 0x0000_0020;
+const FIELD_ICON_BIG: u32 = 0x0000_2000;
+/// Extended window styles: tool windows have no taskbar button, app windows always have one.
+const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+const WS_EX_APPWINDOW: u32 = 0x0004_0000;
+/// Largest icon side that is read (Windows sends 16 or 32 pixels, sometimes 48 or 64).
+const MAX_ICON_SIDE: u16 = 256;
 const STATE_NEW: u32 = 0x1000_0000;
 const STATE_DELETED: u32 = 0x2000_0000;
 const FIELD_ICON: u32 = 0x4000_0000;
@@ -46,11 +59,32 @@ const SHOW_MINIMIZED: u8 = 2;
 /// is left out of the picture (the browser handles the keyboard layout).
 const LANGUAGE_BAR_TITLE: &str = "TF_FloatingLangBar_WndTitle";
 
+/// A window icon as RGBA pixels, row by row from the top.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Icon {
+    pub width: u16,
+    pub height: u16,
+    pub rgba: Vec<u8>,
+}
+
+/// One entry of the app bar: a window that would have a taskbar button.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BarWindow {
+    pub id: u32,
+    pub title: String,
+    pub minimized: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 struct Window {
     show: Option<u8>,
     owner: u32,
     language_bar: bool,
+    title: String,
+    ex_style: u32,
+    icon: Option<Icon>,
+    /// The icon came as a big one (kept over small ones).
+    icon_big: bool,
     offset: (i32, i32),
     size: (u32, u32),
     vis_offset: (i32, i32),
@@ -114,6 +148,81 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Reads TS_ICON_INFO (MS-RDPERP 2.2.1.2.3) into RGBA pixels, and keeps it in the icon cache
+/// when Windows asks for that. Bitmaps are stored bottom row first; the AND mask (1 bit per
+/// pixel, set = transparent) is used where the colours carry no transparency of their own.
+fn read_icon(r: &mut Reader<'_>, cache: &mut HashMap<(u8, u16), Icon>) -> Option<Icon> {
+    let entry = r.u16()?;
+    let cache_id = r.u8()?;
+    let bpp = r.u8()?;
+    let width = r.u16()?;
+    let height = r.u16()?;
+    let cb_table = if matches!(bpp, 1 | 4 | 8) { r.u16()? as usize } else { 0 };
+    let cb_mask = r.u16()? as usize;
+    let cb_color = r.u16()? as usize;
+    let mask = r.take(cb_mask)?;
+    let table = r.take(cb_table)?;
+    let color = r.take(cb_color)?;
+    if width == 0 || height == 0 || width > MAX_ICON_SIDE || height > MAX_ICON_SIDE {
+        return None;
+    }
+    let icon = icon_pixels(bpp, width, height, mask, table, color)?;
+    if cache_id != 0xFF && entry != 0xFFFF {
+        cache.insert((cache_id, entry), icon.clone());
+    }
+    Some(icon)
+}
+
+fn icon_pixels(bpp: u8, width: u16, height: u16, mask: &[u8], table: &[u8], color: &[u8]) -> Option<Icon> {
+    let (w, h) = (usize::from(width), usize::from(height));
+    let stride = color.len() / h;
+    if stride * 8 < w * usize::from(bpp) {
+        return None;
+    }
+    let mask_stride = if mask.is_empty() { 0 } else { mask.len() / h };
+    let mut rgba = vec![0u8; w * h * 4];
+    let mut any_alpha = false;
+    for y in 0..h {
+        let row = &color[(h - 1 - y) * stride..][..stride];
+        for x in 0..w {
+            let (b, g, red, a) = match bpp {
+                32 => (row[x * 4], row[x * 4 + 1], row[x * 4 + 2], row[x * 4 + 3]),
+                24 => (row[x * 3], row[x * 3 + 1], row[x * 3 + 2], 0),
+                16 => {
+                    // RGB 5-5-5.
+                    let v = u16::from_le_bytes([row[x * 2], row[x * 2 + 1]]);
+                    let c = |s: u16| (((v >> s) & 0x1F) as u8) << 3;
+                    (c(0), c(5), c(10), 0)
+                }
+                1 | 4 | 8 => {
+                    let bits = usize::from(bpp);
+                    let byte = row[x * bits / 8];
+                    let shift = 8 - bits - (x * bits % 8);
+                    let index = usize::from((byte >> shift) & ((1u16 << bits) - 1) as u8);
+                    let q = table.get(index * 4..index * 4 + 4)?;
+                    (q[0], q[1], q[2], 0)
+                }
+                _ => return None,
+            };
+            any_alpha |= a != 0;
+            let o = (y * w + x) * 4;
+            rgba[o..o + 4].copy_from_slice(&[red, g, b, a]);
+        }
+    }
+    if !any_alpha {
+        for y in 0..h {
+            for x in 0..w {
+                let transparent = mask_stride > 0
+                    && mask
+                        .get((h - 1 - y) * mask_stride + x / 8)
+                        .is_some_and(|m| m & (0x80 >> (x % 8)) != 0);
+                rgba[(y * w + x) * 4 + 3] = if transparent { 0 } else { 255 };
+            }
+        }
+    }
+    Some(Icon { width, height, rgba })
+}
+
 #[derive(Debug, Default)]
 pub struct WindowTracker {
     windows: HashMap<u32, Window>,
@@ -121,6 +230,16 @@ pub struct WindowTracker {
     gaps: Vec<Vec<(usize, usize)>>,
     mask_size: (u16, u16),
     dirty: bool,
+    /// Icons Windows asked to keep, by cache and entry, for later cached-icon orders.
+    icon_cache: HashMap<(u8, u16), Icon>,
+    /// Windows whose icon changed since `take_icons`.
+    new_icons: Vec<u32>,
+    /// The active window from desktop orders, or the one Remote last activated.
+    active: Option<u32>,
+    /// Desktop orders arrived: the active window comes from Windows itself.
+    active_from_server: bool,
+    /// Windows in the order they appeared (the app bar keeps this order).
+    order: Vec<u32>,
 }
 
 impl WindowTracker {
@@ -133,7 +252,7 @@ impl WindowTracker {
         let before = self.dirty;
         self.dirty = false;
         let _ = self.feed_frame(frame);
-        let changed = self.dirty;
+        let changed = self.dirty || !self.new_icons.is_empty();
         self.dirty |= before;
         changed
     }
@@ -193,23 +312,45 @@ impl WindowTracker {
     fn window_order(&mut self, body: &[u8]) -> Option<()> {
         let mut r = Reader { data: body, at: 0 };
         let fields = r.u32()?;
+        if fields & TYPE_DESKTOP != 0 {
+            return self.desktop_order(fields, &mut r);
+        }
         if fields & TYPE_WINDOW == 0 {
             return None;
         }
         let id = r.u32()?;
         if fields & STATE_DELETED != 0 {
             if self.windows.remove(&id).is_some() {
+                self.order.retain(|x| *x != id);
+                if self.active == Some(id) {
+                    self.active = None;
+                }
                 self.dirty = true;
             }
             return Some(());
         }
-        if fields & (FIELD_ICON | FIELD_CACHEDICON) != 0 {
+        if fields & FIELD_ICON != 0 {
+            let icon = read_icon(&mut r, &mut self.icon_cache);
+            self.set_icon(id, icon, fields & FIELD_ICON_BIG != 0);
+            return Some(());
+        }
+        if fields & FIELD_CACHEDICON != 0 {
+            let entry = r.u16()?;
+            let cache = r.u8()?;
+            let icon = self.icon_cache.get(&(cache, entry)).cloned();
+            self.set_icon(id, icon, fields & FIELD_ICON_BIG != 0);
             return Some(());
         }
         if fields & STATE_NEW != 0 {
-            // Windows may announce a window again without its title: remember the language bar.
-            let language_bar = self.windows.get(&id).is_some_and(|w| w.language_bar);
-            self.windows.insert(id, Window { language_bar, ..Window::default() });
+            // Windows may announce a window again without its title: keep what is known.
+            let old = self.windows.remove(&id).unwrap_or_default();
+            self.windows.insert(
+                id,
+                Window { language_bar: old.language_bar, title: old.title, icon: old.icon, icon_big: old.icon_big, ..Window::default() },
+            );
+        }
+        if !self.order.contains(&id) {
+            self.order.push(id);
         }
         let w = self.windows.entry(id).or_default();
         if fields & FIELD_OWNER != 0 {
@@ -217,7 +358,7 @@ impl WindowTracker {
         }
         if fields & FIELD_STYLE != 0 {
             r.u32()?;
-            r.u32()?;
+            w.ex_style = r.u32()?;
         }
         if fields & FIELD_SHOW != 0 {
             w.show = Some(r.u8()?);
@@ -229,6 +370,7 @@ impl WindowTracker {
             let title = String::from_utf16_lossy(&title);
             tracing::debug!(id, %title, "RemoteApp window");
             w.language_bar = title.contains(LANGUAGE_BAR_TITLE);
+            w.title = title.trim_end_matches('\0').to_string();
         }
         if fields & FIELD_CLIENTAREAOFFSET != 0 {
             r.i32()?;
@@ -275,6 +417,92 @@ impl WindowTracker {
         Some(())
     }
 
+    fn desktop_order(&mut self, fields: u32, r: &mut Reader<'_>) -> Option<()> {
+        if fields & DESKTOP_NONE != 0 {
+            return Some(());
+        }
+        if fields & DESKTOP_ACTIVEWND != 0 {
+            let id = r.u32()?;
+            self.active_from_server = true;
+            // 0 or 0xFFFFFFFF: no window of the session is active (the desktop or nothing).
+            let active = (id != 0 && id != u32::MAX).then_some(id);
+            if self.active != active {
+                self.active = active;
+                self.dirty = true;
+            }
+        }
+        if fields & DESKTOP_ZORDER != 0 {
+            let n = r.u8()?;
+            for _ in 0..n {
+                r.u32()?;
+            }
+        }
+        Some(())
+    }
+
+    fn set_icon(&mut self, id: u32, icon: Option<Icon>, big: bool) {
+        let Some(icon) = icon else { return };
+        let w = self.windows.entry(id).or_default();
+        // A big icon is kept over a small one (it looks better on a Home tile).
+        if w.icon_big && !big && w.icon.is_some() {
+            return;
+        }
+        if w.icon.as_ref() != Some(&icon) {
+            w.icon = Some(icon);
+            w.icon_big = big;
+            if !self.new_icons.contains(&id) {
+                self.new_icons.push(id);
+            }
+        }
+    }
+
+    /// The windows the app bar shows, in the order they appeared: like a taskbar, windows
+    /// without an owner that are not hidden and not tool windows, or that ask for a button.
+    pub fn bar_windows(&self) -> Vec<BarWindow> {
+        self.order
+            .iter()
+            .filter_map(|id| self.windows.get(id).map(|w| (*id, w)))
+            .filter(|(_, w)| {
+                !w.language_bar
+                    && !w.title.is_empty()
+                    && w.show != Some(SHOW_HIDDEN)
+                    && (w.ex_style & WS_EX_APPWINDOW != 0 || (w.owner == 0 && w.ex_style & WS_EX_TOOLWINDOW == 0))
+            })
+            .map(|(id, w)| BarWindow { id, title: w.title.clone(), minimized: w.show == Some(SHOW_MINIMIZED) })
+            .collect()
+    }
+
+    /// The active window, if it is one the app bar shows (or a window owned by one of them).
+    pub fn active(&self) -> Option<u32> {
+        let mut id = self.active?;
+        // A dialog is active: its main window is the one marked in the bar.
+        for _ in 0..8 {
+            match self.windows.get(&id) {
+                Some(w) if w.owner != 0 && self.windows.contains_key(&w.owner) => id = w.owner,
+                Some(_) => return Some(id),
+                None => return None,
+            }
+        }
+        Some(id)
+    }
+
+    /// Remote activated a window (a click, or the app bar). Desktop orders, when Windows
+    /// sends them, say the same a moment later.
+    pub fn note_activated(&mut self, id: u32) {
+        if !self.active_from_server && self.active != Some(id) {
+            self.active = Some(id);
+            self.dirty = true;
+        }
+    }
+
+    /// Icons that changed since the last call, with their window.
+    pub fn take_icons(&mut self) -> Vec<(u32, Icon)> {
+        let ids = std::mem::take(&mut self.new_icons);
+        ids.into_iter()
+            .filter_map(|id| self.windows.get(&id).and_then(|w| w.icon.clone()).map(|i| (id, i)))
+            .collect()
+    }
+
     /// The window shown at a point: its visible parts (which Windows sends without the parts
     /// other windows cover) contain the point. Used to activate the window that was clicked.
     pub fn window_at(&self, x: i32, y: i32) -> Option<u32> {
@@ -304,31 +532,74 @@ impl WindowTracker {
     /// drawn into the picture). `buffer` holds one pixel per u32, row by row. Works on whole runs
     /// of pixels, so it stays cheap on large screens.
     pub fn blank_outside(&mut self, buffer: &mut [u32], width: u16, height: u16, pointer: (u16, u16)) {
-        if self.dirty || self.mask_size != (width, height) {
-            self.rebuild_mask(width, height);
+        self.update_mask(width, height);
+        self.blank_area(buffer, (0, 0, usize::from(width)), height, pointer);
+    }
+
+    /// Brings the outline of the windows up to date. Returns the rows whose blanking changed
+    /// (first, end), so only those need sending again: a window that moved or closed leaves
+    /// old pixels behind that Windows does not repaint.
+    pub fn update_mask(&mut self, width: u16, height: u16) -> Option<(usize, usize)> {
+        if !self.dirty && self.mask_size == (width, height) {
+            return None;
         }
-        let (w, h) = (usize::from(width), usize::from(height));
-        if buffer.len() != w * h {
+        let resized = self.mask_size != (width, height);
+        let old = std::mem::take(&mut self.gaps);
+        self.rebuild_mask(width, height);
+        if resized {
+            return Some((0, usize::from(height)));
+        }
+        let differs = |y: &usize| old.get(*y) != self.gaps.get(*y);
+        let first = (0..self.gaps.len()).find(differs)?;
+        let last = (0..self.gaps.len()).rev().find(differs)?;
+        Some((first, last + 1))
+    }
+
+    /// Blanks what lies outside the windows in one area of the screen: `buffer` holds the
+    /// area's pixels, `area` is its left edge, top edge and width. Around the pointer
+    /// nothing is blanked, so it stays visible between windows.
+    pub fn blank_area(&mut self, buffer: &mut [u32], area: (usize, usize, usize), height: u16, pointer: (u16, u16)) {
+        let (ax, ay, aw) = area;
+        if aw == 0 || buffer.len() % aw != 0 {
             return;
         }
-        let (px0, py0) = (usize::from(pointer.0).saturating_sub(32), usize::from(pointer.1).saturating_sub(32));
-        let (px1, py1) = ((usize::from(pointer.0) + 48).min(w), (usize::from(pointer.1) + 48).min(h));
-        for (y, gaps) in self.gaps.iter().enumerate() {
-            let row = &mut buffer[y * w..(y + 1) * w];
+        let rows = buffer.len() / aw;
+        let (w, h) = (usize::from(self.mask_size.0), usize::from(height));
+        if ay + rows > h.min(self.gaps.len()) || ax + aw > w {
+            return;
+        }
+        let (px0, py0, px1, py1) = Self::pointer_area(pointer);
+        let (px1, py1) = (px1.min(w), py1.min(h));
+        for r in 0..rows {
+            let y = ay + r;
+            let row = &mut buffer[r * aw..(r + 1) * aw];
             let near_pointer = y >= py0 && y < py1 && px0 < px1;
-            for &(a, b) in gaps {
+            // Fill [a, b) in screen columns, clipped to the area.
+            let mut fill = |a: usize, b: usize| {
+                let (a, b) = (a.max(ax), b.min(ax + aw));
+                if a < b {
+                    row[a - ax..b - ax].fill(0);
+                }
+            };
+            for &(a, b) in &self.gaps[y] {
                 if near_pointer {
                     if a < px0 {
-                        row[a..b.min(px0)].fill(0);
+                        fill(a, b.min(px0));
                     }
                     if b > px1 {
-                        row[a.max(px1)..b].fill(0);
+                        fill(a.max(px1), b);
                     }
                 } else {
-                    row[a..b].fill(0);
+                    fill(a, b);
                 }
             }
         }
+    }
+
+    /// The area kept clear around the pointer: left, top, right, bottom (exclusive).
+    pub fn pointer_area(pointer: (u16, u16)) -> (usize, usize, usize, usize) {
+        let (x, y) = (usize::from(pointer.0), usize::from(pointer.1));
+        (x.saturating_sub(32), y.saturating_sub(32), x + 48, y + 48)
     }
 
     fn rebuild_mask(&mut self, width: u16, height: u16) {
@@ -460,8 +731,128 @@ mod tests {
         assert!(buf.iter().all(|p| *p == 0));
     }
 
+    #[test]
+    fn only_the_rows_whose_blanking_changed_are_reported() {
+        let mut t = WindowTracker::new();
+        assert!(t.feed(&fastpath(&[window_order(geo_fields(), 7, &geometry(2, 1, 3, 2))])));
+        // A new size reports everything, then nothing until a window changes.
+        assert_eq!(t.update_mask(10, 8), Some((0, 8)));
+        assert_eq!(t.update_mask(10, 8), None);
+        // Moved down by three rows: the old rows 1-2 and the new rows 4-5.
+        let mut off = 2i32.to_le_bytes().to_vec();
+        off.extend_from_slice(&4i32.to_le_bytes());
+        assert!(t.feed(&fastpath(&[window_order(TYPE_WINDOW | FIELD_WNDOFFSET, 7, &off)])));
+        assert_eq!(t.update_mask(10, 8), Some((1, 6)));
+        // Activated (app bar only): the outline is the same.
+        t.note_activated(7);
+        assert_eq!(t.update_mask(10, 8), None);
+    }
+
+    #[test]
+    fn blanking_an_area_matches_blanking_the_whole_screen() {
+        let mut t = WindowTracker::new();
+        assert!(t.feed(&fastpath(&[window_order(geo_fields(), 7, &geometry(2, 1, 3, 2))])));
+        let (w, h) = (10usize, 5usize);
+        for pointer in [(1000, 1000), (3, 2), (0, 0)] {
+            let mut full: Vec<u32> = (1..=(w * h) as u32).collect();
+            t.blank_outside(&mut full, w as u16, h as u16, pointer);
+            // Area from column 1 to 7, rows 1 to 3.
+            let (ax, ay, aw, ah) = (1, 1, 6, 3);
+            let mut area: Vec<u32> = (0..ah).flat_map(|r| (0..aw).map(move |c| ((ay + r) * w + ax + c + 1) as u32)).collect();
+            t.blank_area(&mut area, (ax, ay, aw), h as u16, pointer);
+            let expected: Vec<u32> = (0..ah).flat_map(|r| full[(ay + r) * w + ax..(ay + r) * w + ax + aw].to_vec()).collect();
+            assert_eq!(area, expected, "pointer at {pointer:?}");
+        }
+    }
+
     fn geo_fields() -> u32 {
         TYPE_WINDOW | STATE_NEW | FIELD_SHOW | FIELD_WNDOFFSET | FIELD_WNDSIZE
+    }
+
+    fn titled(title: &str, show: u8, owner: u32, ex_style: u32) -> Vec<u8> {
+        // Fields in wire order: owner, style, show, title.
+        let mut v = owner.to_le_bytes().to_vec();
+        v.extend_from_slice(&0u32.to_le_bytes());
+        v.extend_from_slice(&ex_style.to_le_bytes());
+        v.push(show);
+        let t: Vec<u8> = title.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        v.extend_from_slice(&(t.len() as u16).to_le_bytes());
+        v.extend_from_slice(&t);
+        v
+    }
+
+    #[test]
+    fn the_app_bar_lists_main_windows_and_the_active_one() {
+        let mut t = WindowTracker::new();
+        let f = TYPE_WINDOW | STATE_NEW | FIELD_OWNER | FIELD_STYLE | FIELD_SHOW | FIELD_TITLE;
+        t.feed(&fastpath(&[
+            window_order(f, 1, &titled("Notepad", 5, 0, 0)),
+            window_order(f, 2, &titled("Save as", 5, 1, 0)),
+            window_order(f, 3, &titled("Palette", 5, 0, WS_EX_TOOLWINDOW)),
+            window_order(f, 4, &titled("Hidden", SHOW_HIDDEN, 0, 0)),
+            window_order(f, 5, &titled("Calculator", SHOW_MINIMIZED, 0, 0)),
+        ]));
+        let bar = t.bar_windows();
+        assert_eq!(
+            bar,
+            vec![
+                BarWindow { id: 1, title: "Notepad".into(), minimized: false },
+                BarWindow { id: 5, title: "Calculator".into(), minimized: true },
+            ]
+        );
+        // Desktop order: the dialog is active, so its main window is marked.
+        let mut desk = (TYPE_DESKTOP | DESKTOP_ACTIVEWND).to_le_bytes().to_vec();
+        desk.extend_from_slice(&2u32.to_le_bytes());
+        let mut order = vec![(ORDER_WINDOW << 2) | ALT_SECONDARY];
+        order.extend_from_slice(&((3 + desk.len()) as u16).to_le_bytes());
+        order.extend_from_slice(&desk);
+        assert!(t.feed(&fastpath(&[order])));
+        assert_eq!(t.active(), Some(1));
+        // Once Windows reports the active window, Remote's own guess is not used.
+        t.note_activated(5);
+        assert_eq!(t.active(), Some(1));
+        // A closed window leaves the bar and is no longer active.
+        t.feed(&fastpath(&[window_order(TYPE_WINDOW | STATE_DELETED, 2, &[]), window_order(TYPE_WINDOW | STATE_DELETED, 1, &[])]));
+        assert_eq!(t.active(), None);
+        assert_eq!(t.bar_windows().len(), 1);
+    }
+
+    #[test]
+    fn icons_are_read_and_cached() {
+        let mut t = WindowTracker::new();
+        // A 2x2 icon, 32 bits with alpha, bottom row first: bottom row blue, top row red.
+        let mut info = Vec::new();
+        info.extend_from_slice(&3u16.to_le_bytes()); // cache entry
+        info.push(1); // cache id
+        info.push(32);
+        info.extend_from_slice(&2u16.to_le_bytes());
+        info.extend_from_slice(&2u16.to_le_bytes());
+        info.extend_from_slice(&4u16.to_le_bytes()); // mask: 2 bytes per row
+        info.extend_from_slice(&16u16.to_le_bytes());
+        info.extend_from_slice(&[0; 4]);
+        for px in [[255, 0, 0, 255], [255, 0, 0, 255], [0, 0, 255, 255], [0, 0, 255, 128]] {
+            info.extend_from_slice(&px);
+        }
+        assert!(t.feed(&fastpath(&[window_order(TYPE_WINDOW | FIELD_ICON | FIELD_ICON_BIG, 7, &info)])));
+        let icons = t.take_icons();
+        assert_eq!(icons.len(), 1);
+        let (id, icon) = &icons[0];
+        assert_eq!((*id, icon.width, icon.height), (7, 2, 2));
+        assert_eq!(&icon.rgba[..4], &[255, 0, 0, 255], "top left is red");
+        assert_eq!(&icon.rgba[12..16], &[0, 0, 255, 255], "bottom right is blue");
+        assert_eq!(icon.rgba[7], 128);
+        assert!(t.take_icons().is_empty());
+        // Another window uses the cached icon.
+        let mut cached = 3u16.to_le_bytes().to_vec();
+        cached.push(1);
+        assert!(t.feed(&fastpath(&[window_order(TYPE_WINDOW | FIELD_CACHEDICON, 8, &cached)])));
+        assert_eq!(t.take_icons()[0].1, icon.clone());
+        // A small icon does not replace the big one.
+        let mut small = info.clone();
+        small[2] = 0xFF;
+        small[13..].fill(0);
+        t.feed(&fastpath(&[window_order(TYPE_WINDOW | FIELD_ICON, 7, &small)]));
+        assert!(t.take_icons().is_empty());
     }
 
     #[test]

@@ -4002,23 +4002,66 @@ body.float-dragging .float-body { pointer-events: none; }
 .dock-menu-item span { font-size: 10px; color: var(--woofson-text-dim); font-weight: 500; }
 
 /* Single app (#11): bring minimised windows back (an app session has no taskbar). */
-.app-restore-btn {
+/* Single apps (#50): the app bar at the bottom of an app session, in place of a taskbar.
+   Windows is told its work area ends above it (32 px), so maximised windows stay clear. */
+.app-bar {
   position: absolute;
-  left: 50%;
-  bottom: 14px;
-  transform: translateX(-50%);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 32px;
   z-index: 4;
-  padding: 7px 14px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(15, 15, 18, 0.82);
-  color: #f4f4f5;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  background: rgba(20, 20, 24, 0.9);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  container-type: inline-size;
 }
-.app-restore-btn:hover { background: rgba(30, 30, 36, 0.92); }
+.app-bar[hidden] { display: none; }
+.app-bar::-webkit-scrollbar { display: none; }
+.app-bar-item {
+  flex: 0 1 200px;
+  min-width: 0;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #e4e4e7;
+  font-size: 12px;
+  cursor: pointer;
+  position: relative;
+}
+.app-bar-item:hover { background: rgba(255, 255, 255, 0.08); }
+.app-bar-item.active { background: rgba(255, 255, 255, 0.14); color: #fff; }
+.app-bar-item.active::after {
+  content: '';
+  position: absolute;
+  left: 30%;
+  right: 30%;
+  bottom: 1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--woofson-accent);
+}
+.app-bar-item.minimized { color: #a1a1aa; }
+.app-bar-item.minimized .app-bar-icon { opacity: 0.6; }
+.app-bar-icon { flex: none; width: 16px; height: 16px; display: inline-flex; }
+.app-bar-icon img, .app-bar-icon svg { width: 16px; height: 16px; }
+.app-bar-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Narrow panes and phones: icons only (the name is in the tooltip). */
+@container (max-width: 520px) {
+  .app-bar-item { flex: none; padding: 0 9px; }
+  .app-bar-title { display: none; }
+}
 
 /* Waiting notice over a remote screen (connecting, redrawing after a resize). */
 .pane-sync-overlay {

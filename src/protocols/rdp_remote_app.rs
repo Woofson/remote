@@ -51,6 +51,10 @@ const EXEC_FLAG_EXPAND_ARGUMENTS: u16 = 0x0008;
 const MAX_PATH_BYTES: usize = 520;
 const MAX_ARGS_BYTES: usize = 16_000;
 
+/// Height of the app bar the browser shows at the bottom of an app session (#50). Windows is
+/// told the work area ends above it, so maximised windows are not covered by it.
+pub const APP_BAR_HEIGHT: u16 = 32;
+
 /// What happened on the channel, for the browser.
 #[derive(Debug, Clone)]
 pub enum AppEvent {
@@ -58,6 +62,10 @@ pub enum AppEvent {
     Started,
     /// Windows could not start the program: a sentence for the user.
     Failed(String),
+    /// Another program started in the running session (#50).
+    Launched,
+    /// Windows could not start another program in the running session (#50).
+    LaunchFailed(String),
 }
 
 pub type AppEvents = Arc<dyn Fn(AppEvent) + Send + Sync>;
@@ -106,6 +114,9 @@ pub struct RemoteAppChannel {
     events: AppEvents,
     /// Asked once to hide the language bar (Windows answers with its status every time).
     langbar_asked: bool,
+    /// The first program's result has come; later results belong to programs started in the
+    /// running session (#50).
+    first_result_seen: bool,
 }
 
 impl core::fmt::Debug for RemoteAppChannel {
@@ -118,7 +129,7 @@ impl_as_any!(RemoteAppChannel);
 
 impl RemoteAppChannel {
     pub fn new(app: AppSpec, width: u16, height: u16, events: AppEvents) -> Self {
-        Self { app, width, height, stage: Stage::WaitingForHandshake, events, langbar_asked: false }
+        Self { app, width, height, stage: Stage::WaitingForHandshake, events, langbar_asked: false, first_result_seen: false }
     }
 }
 
@@ -164,13 +175,24 @@ fn start_messages(app: &AppSpec, width: u16, height: u16) -> Vec<Vec<u8>> {
     hc.extend_from_slice(&2u32.to_le_bytes());
     hc.extend_from_slice(&[0, 0]);
     out.push(order(ORDER_SYSPARAM, &hc));
-    out.push(sysparam_rect(SPI_TASKBARPOS, 0, height, width, height));
     out.push(sysparam_u8(SPI_SETMOUSEBUTTONSWAP, 0));
     out.push(sysparam_u8(SPI_SETKEYBOARDPREF, 0));
     out.push(sysparam_u8(SPI_SETDRAGFULLWINDOWS, 1));
     out.push(sysparam_u8(SPI_SETKEYBOARDCUES, 0));
-    out.push(sysparam_rect(SPI_SETWORKAREA, 0, 0, width, height));
+    out.extend(work_area_messages(width, height));
+    out.push(exec_message(app));
+    out
+}
 
+/// Where the "taskbar" (the browser's app bar) is and the work area above it, for a session of
+/// this size. Sent at the start and after every resize.
+pub fn work_area_messages(width: u16, height: u16) -> Vec<Vec<u8>> {
+    let top = height.saturating_sub(APP_BAR_HEIGHT);
+    vec![sysparam_rect(SPI_TASKBARPOS, 0, top, width, height), sysparam_rect(SPI_SETWORKAREA, 0, 0, width, top)]
+}
+
+/// Client Execute (MS-RDPERP 2.2.2.3.1): start a program, also in a running session (#50).
+pub fn exec_message(app: &AppSpec) -> Vec<u8> {
     let exe = utf16(&app.program, MAX_PATH_BYTES);
     let dir = utf16(&app.folder, MAX_PATH_BYTES);
     let args = utf16(&app.args, MAX_ARGS_BYTES);
@@ -182,14 +204,13 @@ fn start_messages(app: &AppSpec, width: u16, height: u16) -> Vec<Vec<u8>> {
     body.extend_from_slice(&exe);
     body.extend_from_slice(&dir);
     body.extend_from_slice(&args);
-    out.push(order(ORDER_EXEC, &body));
-    out
+    order(ORDER_EXEC, &body)
 }
 
 /// A sentence for an Execute Result code (MS-RDPERP 2.2.2.8.1).
 fn exec_failure(code: u16, program: &str) -> String {
     match code {
-        3 => format!("Windows does not allow \"{program}\" to be started remotely. Turn off the RemoteApp allow list on that machine (see the single-apps guide)."),
+        3 => format!("Windows does not allow \"{program}\" to be started remotely: it only starts programs from its allow list. Allow other programs on that machine as described in Help > Single apps."),
         5 => format!("Windows could not find \"{program}\". Check the program name or its full path."),
         7 => "The Windows session is locked; sign out there and try again.".to_string(),
         8 => "Windows could not start the program: its folder is not valid.".to_string(),
@@ -223,12 +244,36 @@ impl SvcProcessor for RemoteAppChannel {
                 }
                 ORDER_EXEC_RESULT if body.len() >= 4 => {
                     let code = u16::from_le_bytes([body[2], body[3]]);
-                    if code == 0 {
-                        info!("RemoteApp: the program started");
-                        (self.events)(AppEvent::Started);
-                    } else {
-                        warn!("RemoteApp: Windows could not start the program (code {code})");
-                        (self.events)(AppEvent::Failed(exec_failure(code, &self.app.program)));
+                    let first = !self.first_result_seen;
+                    self.first_result_seen = true;
+                    // The result names the program it is about (ExeOrFile, after 8 bytes).
+                    let program = body
+                        .get(10..12)
+                        .map(|l| u16::from_le_bytes([l[0], l[1]]) as usize)
+                        .and_then(|n| body.get(12..12 + n))
+                        .map(|raw| {
+                            let units: Vec<u16> = raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+                            String::from_utf16_lossy(&units)
+                        })
+                        .filter(|p| !p.trim().is_empty())
+                        .unwrap_or_else(|| self.app.program.clone());
+                    match (code, first) {
+                        (0, true) => {
+                            info!("RemoteApp: the program started");
+                            (self.events)(AppEvent::Started);
+                        }
+                        (0, false) => {
+                            info!(%program, "RemoteApp: another program started");
+                            (self.events)(AppEvent::Launched);
+                        }
+                        (_, true) => {
+                            warn!("RemoteApp: Windows could not start the program (code {code})");
+                            (self.events)(AppEvent::Failed(exec_failure(code, &program)));
+                        }
+                        (_, false) => {
+                            warn!(%program, "RemoteApp: Windows could not start another program (code {code})");
+                            (self.events)(AppEvent::LaunchFailed(exec_failure(code, &program)));
+                        }
                     }
                 }
                 ORDER_LANGBARINFO => {
@@ -272,6 +317,7 @@ mod tests {
     fn handshake_starts_the_program_once() {
         let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
         let s2 = seen.clone();
+        let s3 = seen.clone();
         let mut ch = RemoteAppChannel::new(
             AppSpec::parse("notepad.exe", ""),
             1280,
@@ -297,6 +343,17 @@ mod tests {
         ch.process(&order(ORDER_EXEC_RESULT, &[0u8; 12])).unwrap();
         let seen = seen.lock();
         assert!(seen[0].contains("could not find"), "{seen:?}");
-        assert!(seen[1].contains("Started"));
+        assert!(seen[1].contains("Launched"), "later results are programs started in the session: {seen:?}");
+        drop(seen);
+        // A failure names the program from the result itself.
+        let name = utf16("calc.exe", 520);
+        let mut result = vec![0u8; 12];
+        result[2..4].copy_from_slice(&3u16.to_le_bytes());
+        result[10..12].copy_from_slice(&(name.len() as u16).to_le_bytes());
+        result.extend_from_slice(&name);
+        ch.process(&order(ORDER_EXEC_RESULT, &result)).unwrap();
+        let seen = s3.lock();
+        assert!(seen[2].starts_with("LaunchFailed") && seen[2].contains("calc.exe"), "{seen:?}");
+        assert!(seen[2].contains("Help > Single apps"), "{seen:?}");
     }
 }

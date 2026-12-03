@@ -48,9 +48,16 @@ pub struct RdpConnectionParams {
     /// Single app (#11): program started instead of the desktop, and its starting folder.
     pub app_program: Option<String>,
     pub app_folder: Option<String>,
+    /// Several apps in one session (#50): checks that the user may open another app connection
+    /// in this session (same machine and Windows account) and returns what to start.
+    pub app_launcher: Option<AppLauncher>,
     /// Legacy RDP (#42): the old RC4 security of Windows XP and Server 2003 (no TLS, no NLA).
     pub legacy_security: bool,
 }
+
+/// Checks an app connection the browser wants started in the running session (#50): its
+/// program, or a sentence saying why not.
+pub type AppLauncher = Arc<dyn Fn(&str) -> Result<super::rdp_remote_app::AppSpec, String> + Send + Sync>;
 
 /// Binary packet type for audio sent to the browser: `[0x10, PCM s16le stereo 44.1 kHz ...]`.
 const AUDIO_PACKET: u8 = 0x10;
@@ -617,17 +624,38 @@ pub async fn handle_rdp_session(socket: WebSocket, params: RdpConnectionParams) 
         let app = super::rdp_remote_app::AppSpec::parse(program, params.app_folder.as_deref().unwrap_or(""));
         let notify_tx = ws_out_tx.clone();
         let events: super::rdp_remote_app::AppEvents = Arc::new(move |ev| {
+            use super::rdp_remote_app::AppEvent;
             let msg = match ev {
-                super::rdp_remote_app::AppEvent::Started => json!({ "type": "app", "started": true }),
-                super::rdp_remote_app::AppEvent::Failed(message) => json!({ "type": "app", "started": false, "message": message }),
+                AppEvent::Started => json!({ "type": "app", "started": true }),
+                AppEvent::Failed(message) => json!({ "type": "app", "started": false, "message": message }),
+                AppEvent::Launched => json!({ "type": "app", "launched": true }),
+                AppEvent::LaunchFailed(message) => json!({ "type": "app", "launched": false, "message": message }),
             };
             let _ = notify_tx.try_send(Message::Text(msg.to_string()));
         });
         let (w, h) = (params.width.max(640), params.height.max(480));
-        // No taskbar in an app session: the browser offers a button for minimised windows.
-        let minimized_tx = ws_out_tx.clone();
-        config_builder = config_builder.with_remote_app_minimized(move |n| {
-            let _ = minimized_tx.try_send(Message::Text(json!({ "type": "app", "minimized": n }).to_string()));
+        // No taskbar in an app session: the browser shows an app bar with the windows (#50).
+        let windows_tx = ws_out_tx.clone();
+        config_builder = config_builder.with_remote_app_windows(move |ev| {
+            use super::rdp_client::config::AppWindowsEvent;
+            let msg = match ev {
+                AppWindowsEvent::List { windows, active } => json!({
+                    "type": "app_windows",
+                    "windows": windows.iter().map(|w| json!({ "id": w.id, "title": w.title, "minimized": w.minimized })).collect::<Vec<_>>(),
+                    "active": active,
+                }),
+                AppWindowsEvent::Icon { id, icon } => {
+                    use base64::Engine as _;
+                    json!({
+                        "type": "app_icon",
+                        "id": id,
+                        "width": icon.width,
+                        "height": icon.height,
+                        "rgba": base64::engine::general_purpose::STANDARD.encode(&icon.rgba),
+                    })
+                }
+            };
+            let _ = windows_tx.try_send(Message::Text(msg.to_string()));
         });
         config_builder = config_builder.with_remote_app(true).with_static_channel(move |_ps| {
             Some(super::rdp_remote_app::RemoteAppChannel::new(app.clone(), w, h, events.clone()))
@@ -826,6 +854,8 @@ pub async fn handle_rdp_session(socket: WebSocket, params: RdpConnectionParams) 
     let input_sender_rx = input_sender.clone();
     let is_running_reader = Arc::clone(&is_running);
     let ws_out_tx_reader = ws_out_tx.clone();
+    let launch_reply_tx = ws_out_tx.clone();
+    let app_launcher = params.app_launcher.clone();
     let shared_local_clipboard_reader = Arc::clone(&shared_local_clipboard);
 
     // Browser Inbound Input Task
@@ -971,6 +1001,35 @@ pub async fn handle_rdp_session(socket: WebSocket, params: RdpConnectionParams) 
                         } else if msg_type == Some("app_restore") {
                             // Single app (#11): bring back minimised windows (no taskbar there).
                             let _ = input_sender_rx.send(RdpInputEvent::RestoreAppWindows);
+                        } else if msg_type == Some("app_window") {
+                            // The app bar (#50): bring a window forward, restore or minimise it.
+                            use super::rdp_client::rdp::AppWindowAction;
+                            let id = val.get("id").and_then(|v| v.as_u64()).and_then(|v| u32::try_from(v).ok());
+                            let action = match val.get("action").and_then(|v| v.as_str()) {
+                                Some("activate") => Some(AppWindowAction::Activate),
+                                Some("restore") => Some(AppWindowAction::Restore),
+                                Some("minimize") => Some(AppWindowAction::Minimize),
+                                _ => None,
+                            };
+                            if let (Some(id), Some(action)) = (id, action) {
+                                let _ = input_sender_rx.send(RdpInputEvent::AppWindow { id, action });
+                            }
+                        } else if msg_type == Some("app_launch") {
+                            // Another app connection in this session (#50), if it may be.
+                            let id = val.get("connection_id").and_then(|v| v.as_str()).unwrap_or("");
+                            let answer = match app_launcher.as_ref() {
+                                Some(check) => check(id),
+                                None => Err("This session cannot start other apps.".to_string()),
+                            };
+                            match answer {
+                                Ok(app) => {
+                                    let _ = input_sender_rx.send(RdpInputEvent::AppLaunch(app));
+                                }
+                                Err(message) => {
+                                    let _ = launch_reply_tx
+                                        .try_send(Message::Text(json!({ "type": "app", "launched": false, "message": message }).to_string()));
+                                }
+                            }
                         } else if msg_type == Some("visibility") {
                             // Hidden tab or pane (#7): Windows stops sending screen updates until shown.
                             if let Some(visible) = val.get("visible").and_then(|v| v.as_bool()) {
@@ -991,13 +1050,16 @@ pub async fn handle_rdp_session(socket: WebSocket, params: RdpConnectionParams) 
 
 const TILE_SIZE: usize = 64;
 
-/// Efficiently diff the current frame against the previous frame and send only dirty 64x64 tiles
+/// Efficiently diff the current frame against the previous frame and send only dirty 64x64 tiles.
+/// Remote change: only the tiles touching `area` (left, top, right, bottom; exclusive) are
+/// compared, as nothing outside it changed.
 async fn process_and_send_frame(
     ws_tx: &mpsc::Sender<Message>,
     prev_frame: &mut Vec<u32>,
     curr_frame: &[u32],
     w: usize,
     h: usize,
+    area: (usize, usize, usize, usize),
 ) -> Result<(), ()> {
     let total_pixels = w * h;
     if curr_frame.len() < total_pixels {
@@ -1033,12 +1095,16 @@ async fn process_and_send_frame(
     let tiles_y = (h + TILE_SIZE - 1) / TILE_SIZE;
 
     let mut dirty_tiles: Vec<(usize, usize, usize, usize)> = Vec::new();
+    let (left, top, right, bottom) = (area.0.min(w), area.1.min(h), area.2.min(w), area.3.min(h));
+    if left >= right || top >= bottom {
+        return Ok(());
+    }
 
-    for ty in 0..tiles_y {
+    for ty in top / TILE_SIZE..bottom.div_ceil(TILE_SIZE) {
         let tile_y = ty * TILE_SIZE;
         let tile_h = (h - tile_y).min(TILE_SIZE);
 
-        for tx in 0..tiles_x {
+        for tx in left / TILE_SIZE..right.div_ceil(TILE_SIZE) {
             let tile_x = tx * TILE_SIZE;
             let tile_w = (w - tile_x).min(TILE_SIZE);
 
@@ -1138,101 +1204,132 @@ async fn process_and_send_frame(
         let mut current_h = 0u16;
         let mut prev_frame: Vec<u32> = Vec::new();
 
-        while let Some(event) = output_rx.recv().await {
+        let mut curr_frame: Vec<u32> = Vec::new();
+
+        'events: while let Some(event) = output_rx.recv().await {
             if !is_running_events.load(Ordering::Relaxed) {
                 break;
             }
 
-            // Frame coalescing: drain intermediate graphics updates to immediately process latest frame
-            let mut latest_event = event;
+            // Remote change: each picture update holds only its own changed area, so every
+            // queued one is put into the screen copy, and the result is compared and sent once.
+            let mut queued = vec![event];
             while let Ok(newer) = output_rx.try_recv() {
-                latest_event = newer;
+                queued.push(newer);
             }
-
-            match latest_event {
-                RdpOutputEvent::Image { buffer, width, height } => {
-                    let w = width.get() as usize;
-                    let h = height.get() as usize;
-
-                    if !initial_size_sent || (w as u16) != current_w || (h as u16) != current_h {
-                        current_w = w as u16;
-                        current_h = h as u16;
-                        let _ = ws_out_tx_events
-                            .send(Message::Text(
-                                json!({
-                                    "type": "init",
-                                    "protocol": "rdp",
-                                    "width": w,
-                                    "height": h,
-                                    "name": format!("RDP ({})", target_display_clone)
-                                })
-                                .to_string(),
-                            ))
-                            .await;
-                        initial_size_sent = true;
-                    }
-
-                    if process_and_send_frame(&ws_out_tx_events, &mut prev_frame, &buffer, w, h).await.is_err() {
-                        break;
-                    }
-                }
-                RdpOutputEvent::ConnectionFailure(err) => {
-                    let detailed_err = format_connector_error(&err, raw_username);
-                    error!("RDP Gateway: Connection failure: {}", detailed_err);
-                    let _ = ws_out_tx_events
-                        .send(Message::Text(
-                            json!({
-                                "type": "error",
-                                "message": format!("RDP Connection Failed: {}", detailed_err)
-                            })
-                            .to_string(),
-                        ))
-                        .await;
-                    // Let the explanation reach the browser before the connection is torn down.
-                    deliver_before_close = true;
-                    break;
-                }
-                RdpOutputEvent::Terminated(reason) => {
-                    match reason {
-                        Ok(graceful) => {
-                            info!("RDP Gateway: Session disconnected gracefully: {:?}", graceful);
-                            skip_pictures.store(true, Ordering::Relaxed);
-                            // Ended on purpose (Start menu > Disconnect, sign-out, admin): tell the
-                            // browser and close properly, so it does not reconnect as after a drop.
-                            let _ = ws_out_tx_events
-                                .send(Message::Text(json!({ "type": "ended", "reason": graceful.description() }).to_string()))
-                                .await;
-                            let _ = ws_out_tx_events
-                                .send(Message::Close(Some(axum::extract::ws::CloseFrame {
-                                    code: 1000,
-                                    reason: "Session ended".into(),
-                                })))
-                                .await;
-                            ended_normally = true;
+            let mut pending: Option<(usize, usize, usize, usize)> = None;
+            for latest_event in queued {
+                if !matches!(latest_event, RdpOutputEvent::Image { .. }) {
+                    if let Some(area) = pending.take() {
+                        let (w, h) = (current_w as usize, current_h as usize);
+                        if process_and_send_frame(&ws_out_tx_events, &mut prev_frame, &curr_frame, w, h, area).await.is_err() {
+                            break 'events;
                         }
-                        Err(err) => {
-                            let mut session_details = vec![format!("{}", err)];
-                            let mut curr: Option<&dyn std::error::Error> = std::error::Error::source(&err);
-                            while let Some(src) = curr {
-                                session_details.push(format!("Caused by: {}", src));
-                                curr = src.source();
-                            }
-                            let detailed_term_err = session_details.join("; ");
-                            warn!("RDP Gateway: Session terminated with error: {}", detailed_term_err);
+                    }
+                }
+                match latest_event {
+                    RdpOutputEvent::Image { buffer, width, height, area } => {
+                        let w = width.get() as usize;
+                        let h = height.get() as usize;
+
+                        if !initial_size_sent || (w as u16) != current_w || (h as u16) != current_h {
+                            current_w = w as u16;
+                            current_h = h as u16;
                             let _ = ws_out_tx_events
                                 .send(Message::Text(
                                     json!({
-                                        "type": "error",
-                                        "message": format!("RDP Session Terminated: {}", detailed_term_err)
+                                        "type": "init",
+                                        "protocol": "rdp",
+                                        "width": w,
+                                        "height": h,
+                                        "name": format!("RDP ({})", target_display_clone)
                                     })
                                     .to_string(),
                                 ))
                                 .await;
+                            initial_size_sent = true;
+                        }
+
+                        if curr_frame.len() != w * h {
+                            curr_frame = vec![0; w * h];
+                            prev_frame.clear();
+                        }
+                        let (ax, ay, aw, ah) = (area.0 as usize, area.1 as usize, area.2 as usize, area.3 as usize);
+                        if aw > 0 && ax + aw <= w && ay + ah <= h && buffer.len() >= aw * ah {
+                            for row in 0..ah {
+                                let at = (ay + row) * w + ax;
+                                curr_frame[at..at + aw].copy_from_slice(&buffer[row * aw..(row + 1) * aw]);
+                            }
+                            pending = Some(match pending {
+                                None => (ax, ay, ax + aw, ay + ah),
+                                Some(p) => (p.0.min(ax), p.1.min(ay), p.2.max(ax + aw), p.3.max(ay + ah)),
+                            });
                         }
                     }
+                    RdpOutputEvent::ConnectionFailure(err) => {
+                        let detailed_err = format_connector_error(&err, raw_username);
+                        error!("RDP Gateway: Connection failure: {}", detailed_err);
+                        let _ = ws_out_tx_events
+                            .send(Message::Text(
+                                json!({
+                                    "type": "error",
+                                    "message": format!("RDP Connection Failed: {}", detailed_err)
+                                })
+                                .to_string(),
+                            ))
+                            .await;
+                        // Let the explanation reach the browser before the connection is torn down.
+                        deliver_before_close = true;
+                        break 'events;
+                    }
+                    RdpOutputEvent::Terminated(reason) => {
+                        match reason {
+                            Ok(graceful) => {
+                                info!("RDP Gateway: Session disconnected gracefully: {:?}", graceful);
+                                skip_pictures.store(true, Ordering::Relaxed);
+                                // Ended on purpose (Start menu > Disconnect, sign-out, admin): tell the
+                                // browser and close properly, so it does not reconnect as after a drop.
+                                let _ = ws_out_tx_events
+                                    .send(Message::Text(json!({ "type": "ended", "reason": graceful.description() }).to_string()))
+                                    .await;
+                                let _ = ws_out_tx_events
+                                    .send(Message::Close(Some(axum::extract::ws::CloseFrame {
+                                        code: 1000,
+                                        reason: "Session ended".into(),
+                                    })))
+                                    .await;
+                                ended_normally = true;
+                            }
+                            Err(err) => {
+                                let mut session_details = vec![format!("{}", err)];
+                                let mut curr: Option<&dyn std::error::Error> = std::error::Error::source(&err);
+                                while let Some(src) = curr {
+                                    session_details.push(format!("Caused by: {}", src));
+                                    curr = src.source();
+                                }
+                                let detailed_term_err = session_details.join("; ");
+                                warn!("RDP Gateway: Session terminated with error: {}", detailed_term_err);
+                                let _ = ws_out_tx_events
+                                    .send(Message::Text(
+                                        json!({
+                                            "type": "error",
+                                            "message": format!("RDP Session Terminated: {}", detailed_term_err)
+                                        })
+                                        .to_string(),
+                                    ))
+                                    .await;
+                            }
+                        }
+                        break 'events;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(area) = pending {
+                let (w, h) = (current_w as usize, current_h as usize);
+                if process_and_send_frame(&ws_out_tx_events, &mut prev_frame, &curr_frame, w, h, area).await.is_err() {
                     break;
                 }
-                _ => {}
             }
         }
         (ended_normally, deliver_before_close)

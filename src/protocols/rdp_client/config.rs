@@ -217,22 +217,31 @@ pub struct ChannelConfig {
     /// The caller registers the "rail" channel that starts the program.
     pub remote_app: bool,
 
-    /// Remote addition (#11): told how many app windows are minimised (there is no taskbar
-    /// to bring them back, so the browser offers a button).
-    pub remote_app_minimized: Option<MinimizedHook>,
+    /// Remote addition (#11, #50): told about the app's windows (names, minimised, active,
+    /// icons) for the app bar in the browser, as there is no taskbar.
+    pub remote_app_windows: Option<AppWindowsHook>,
 
     /// Remote addition (#42): Legacy RDP, the old RC4 security of Windows XP and Server 2003
     /// (no TLS, no NLA). See `legacy_security`.
     pub legacy_security: bool,
 }
 
-/// Called with the number of minimised RemoteApp windows whenever it changes.
-#[derive(Clone)]
-pub struct MinimizedHook(pub std::sync::Arc<dyn Fn(usize) + Send + Sync>);
+/// What changed about a RemoteApp session's windows (#50).
+#[derive(Debug, Clone)]
+pub enum AppWindowsEvent {
+    /// The windows the app bar shows, and the active one.
+    List { windows: Vec<super::rail_windows::BarWindow>, active: Option<u32> },
+    /// A window's icon.
+    Icon { id: u32, icon: super::rail_windows::Icon },
+}
 
-impl core::fmt::Debug for MinimizedHook {
+/// Called whenever the app bar's windows or an icon change.
+#[derive(Clone)]
+pub struct AppWindowsHook(pub std::sync::Arc<dyn Fn(AppWindowsEvent) + Send + Sync>);
+
+impl core::fmt::Debug for AppWindowsHook {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("MinimizedHook")
+        f.write_str("AppWindowsHook")
     }
 }
 
@@ -259,7 +268,7 @@ impl Default for ChannelConfig {
             external_audio: false,
             audio_capture: false,
             remote_app: false,
-            remote_app_minimized: None,
+            remote_app_windows: None,
             legacy_security: false,
         }
     }
@@ -987,10 +996,10 @@ impl ConfigBuilder {
         self
     }
 
-    /// Remote addition (#11): get told how many app windows are minimised.
+    /// Remote addition (#50): get told about the app windows, for the app bar.
     #[must_use]
-    pub fn with_remote_app_minimized(mut self, hook: impl Fn(usize) + Send + Sync + 'static) -> Self {
-        self.channels.remote_app_minimized = Some(MinimizedHook(std::sync::Arc::new(hook)));
+    pub fn with_remote_app_windows(mut self, hook: impl Fn(AppWindowsEvent) + Send + Sync + 'static) -> Self {
+        self.channels.remote_app_windows = Some(AppWindowsHook(std::sync::Arc::new(hook)));
         self
     }
 

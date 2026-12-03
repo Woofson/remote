@@ -1844,8 +1844,23 @@ function setConnIcon(ref) {
   preview.outerHTML = connIconHtml(ref, proto, 'conn-icon-lg').replace('class="conn-icon', 'id="conn-icon-preview" class="conn-icon');
 }
 
+/** Single apps (#50): use the icon Windows showed for the app's program as its icon. */
+async function useAppIcon() {
+  const id = document.getElementById('conn-id').value;
+  const url = appIconCache()[id];
+  if (!url) return;
+  const blob = await (await fetch(url)).blob();
+  const icon = await uploadIconFile(new File([blob], 'program.png', { type: 'image/png' }));
+  if (icon) {
+    setConnIcon(icon);
+    markEscDirty('connection-edit-modal');
+    showToast('Program icon set; save the connection to keep it', 'success');
+  }
+}
+
 function openAddConnectionModal() {
   resetConnEditor();
+  document.getElementById('conn-icon-app').hidden = true;
   document.getElementById('conn-edit-delete').style.display = 'none';
   document.getElementById('connection-edit-title').textContent = 'New Connection Target';
   fillWakeFields({});
@@ -1906,6 +1921,8 @@ function openEditConnectionModal(id) {
   resetConnEditor();
   document.getElementById('conn-edit-delete').style.display = c.user_permissions && c.user_permissions.can_edit === false ? 'none' : '';
   setTimeout(() => setConnIcon(c.icon || ''), 0);
+  // Single apps (#50): the program's own icon, once the app has been opened in this browser.
+  document.getElementById('conn-icon-app').hidden = !(isAppConnection(c) && appIconCache()[c.id]);
 
   document.getElementById('connection-edit-title').textContent = `Edit Target — ${c.name}`;
   document.getElementById('conn-id').value = c.id;
@@ -2491,6 +2508,14 @@ function connectToTarget(connectionId, opts = {}) {
   }
 
   hideLauncher();
+  // Several apps in one Windows session (#50): an app on the same machine and Windows account
+  // as an open app session starts there, instead of a new connection taking that session over.
+  const appHost = !opts.session && !opts.conn ? appSessionFor(conn) : null;
+  if (appHost) {
+    closeConnectionsModal();
+    launchAppInSession(appHost, conn);
+    return;
+  }
   // New sessions go into the grid; with a floating window selected, into the last used pane.
   const target = connectTargetPane();
   const wantNewTab = state.newTabPane === target;
@@ -2526,6 +2551,15 @@ function connectToTarget(connectionId, opts = {}) {
   pane.endReason = null;
   pane.sessionId = null;
   pane.share = null;
+  // App session state (#50): windows, icons and which app each window belongs to.
+  pane.appWindows = [];
+  pane.appActive = null;
+  pane.appTitle = '';
+  pane.appOwners = {};
+  pane.appIconUrls = {};
+  pane.appLaunchQueue = [];
+  pane.appLastOwner = null;
+  pane.renderAppBar = null;
   pane.statsColor = '';
   pane.status = 'connecting';
   statsEl.textContent = 'Connecting...';
@@ -2591,7 +2625,10 @@ function connectToTarget(connectionId, opts = {}) {
       closeUiDialog(null);
     }
     // Single app (#11): Windows ends the session when the last window of the app closes.
-    const appClosed = !!pane.endReason && !pane.lastError && !conn.shareToken && isAppConnection(conn);
+    // Another connection to the same Windows account takes over the session: say so plainly.
+    const takenOver = !!pane.endReason && !pane.lastError && /another user connected/i.test(pane.endReason);
+    if (takenOver) pane.endReason = 'This Windows account was opened from another place, which took over the session';
+    const appClosed = !!pane.endReason && !pane.lastError && !takenOver && !conn.shareToken && isAppConnection(conn);
     pane.status = 'disconnected';
     statsEl.textContent = appClosed ? 'Closed' : 'Disconnected';
     statsEl.style.color = 'var(--woofson-danger, #ef4444)';
@@ -3119,8 +3156,15 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
             pane.lastError = msg.message;
             showToast(msg.message, 'danger');
           }
-          // No taskbar in an app session: offer a button to bring minimised windows back.
-          if (typeof msg.minimized === 'number') showAppRestore(bodyEl, ws, msg.minimized);
+          // Another app started in this session (#50) could not start; the session goes on.
+          if (msg.launched === false) {
+            (pane.appLaunchQueue || []).shift();
+            if (msg.message) showToast(msg.message, 'danger');
+          }
+        } else if (msg.type === 'app_windows') {
+          onAppWindows(pane, ws, bodyEl, msg);
+        } else if (msg.type === 'app_icon') {
+          onAppIcon(pane, msg);
         } else if (msg.type === 'ended') {
           // Ended on purpose on the remote side (Start menu > Disconnect, sign-out): no reconnect.
           pane.endReason = msg.reason || 'session ended';
@@ -4137,25 +4181,155 @@ function connSetting(conn, key) {
   try { return !!JSON.parse(conn.settings_json || '{}')[key]; } catch (e) { return false; }
 }
 
-/** Single app (#11): a button over the picture while app windows are minimised. */
-function showAppRestore(bodyEl, ws, count) {
-  let btn = bodyEl.querySelector('.app-restore-btn');
-  if (!count) {
-    if (btn) btn.remove();
+// ---- Single apps (#11, #50): the app bar, several apps in one Windows session ----
+
+/** The windows of an app session changed: remember them, update the bar and the tab title. */
+function onAppWindows(pane, ws, bodyEl, msg) {
+  const known = new Set((pane.appWindows || []).map(w => w.id));
+  pane.appWindows = Array.isArray(msg.windows) ? msg.windows : [];
+  pane.appActive = msg.active ?? null;
+  pane.appOwners = pane.appOwners || {};
+  // New main windows belong to the app started last in this session (the first app at first).
+  let bringForward = null;
+  for (const w of pane.appWindows) {
+    if (known.has(w.id) || pane.appOwners[w.id]) continue;
+    const launched = (pane.appLaunchQueue || []).shift();
+    // Windows opens a program started in a running session behind the others: bring it forward.
+    if (launched && !w.minimized) bringForward = w.id;
+    const owner = launched || pane.appLastOwner || (pane.conn && pane.conn.id);
+    if (!owner) continue;
+    pane.appOwners[w.id] = owner;
+    pane.appLastOwner = owner;
+    const url = pane.appIconUrls && pane.appIconUrls[w.id];
+    if (url) rememberAppIcon(owner, url);
+  }
+  if (bringForward !== null && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'app_window', id: bringForward, action: 'activate' }));
+  }
+  const active = pane.appWindows.find(w => w.id === pane.appActive);
+  const title = active ? active.title : '';
+  if (title !== (pane.appTitle || '')) {
+    pane.appTitle = title;
+    if (state.panes[pane.id] === pane) renderPaneHeader(pane.id);
+    else renderPaneTabs(pane.id);
+  }
+  pane.renderAppBar = () => renderAppBar(pane, ws, bodyEl);
+  pane.renderAppBar();
+}
+
+/** A window's icon (RGBA pixels from the server) as a picture for the bar. */
+function onAppIcon(pane, msg) {
+  const w = Number(msg.width), h = Number(msg.height);
+  if (!w || !h || w > 256 || h > 256 || typeof msg.rgba !== 'string') return;
+  try {
+    const bytes = Uint8ClampedArray.from(atob(msg.rgba), ch => ch.charCodeAt(0));
+    if (bytes.length !== w * h * 4) return;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    c.getContext('2d').putImageData(new ImageData(bytes, w, h), 0, 0);
+    const url = c.toDataURL('image/png');
+    pane.appIconUrls = pane.appIconUrls || {};
+    pane.appIconUrls[msg.id] = url;
+    const owner = pane.appOwners && pane.appOwners[msg.id];
+    if (owner) rememberAppIcon(owner, url);
+    if (pane.renderAppBar) pane.renderAppBar();
+  } catch (e) { /* a broken icon is left out */ }
+}
+
+/** The bar at the bottom of an app session: its windows, like a taskbar. */
+function renderAppBar(pane, ws, bodyEl) {
+  let bar = bodyEl.querySelector('.app-bar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.className = 'app-bar';
+    bar.setAttribute('role', 'toolbar');
+    bar.setAttribute('aria-label', 'Open windows');
+    // Clicks on the bar are not clicks in the remote session.
+    ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'wheel', 'contextmenu', 'dblclick']
+      .forEach(t => bar.addEventListener(t, e => e.stopPropagation(), { passive: t.startsWith('touch') || t === 'wheel' }));
+    bar.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const btn = e.target.closest('[data-win]');
+      if (!btn || ws.readyState !== WebSocket.OPEN) return;
+      const id = Number(btn.dataset.win);
+      const w = (pane.appWindows || []).find(x => x.id === id);
+      if (!w) return;
+      // Like a taskbar: a minimised window comes back, the active one is minimised.
+      const action = w.minimized ? 'restore' : id === pane.appActive ? 'minimize' : 'activate';
+      ws.send(JSON.stringify({ type: 'app_window', id, action }));
+      if (pane.canvas) pane.canvas.focus();
+    });
+    bodyEl.appendChild(bar);
+  }
+  const wins = pane.appWindows || [];
+  bar.hidden = !wins.length;
+  const fallback = PROTOCOL_ICONS.rdp;
+  bar.innerHTML = wins.map((w) => {
+    const icon = pane.appIconUrls && pane.appIconUrls[w.id];
+    const active = w.id === pane.appActive && !w.minimized;
+    const tip = w.minimized ? `${w.title} (minimised; click to show)` : active ? `${w.title} (click to minimise)` : w.title;
+    return `<button type="button" class="app-bar-item${active ? ' active' : ''}${w.minimized ? ' minimized' : ''}" data-win="${w.id}" title="${escapeHtml(tip)}" aria-pressed="${active}">
+        <span class="app-bar-icon">${icon ? `<img src="${icon}" alt="">` : fallback}</span><span class="app-bar-title">${escapeHtml(w.title)}</span>
+      </button>`;
+  }).join('');
+}
+
+/** Program icons seen in app sessions, per connection, offered as the connection's icon. */
+function appIconCache() {
+  try { return JSON.parse(localStorage.getItem('remote_app_icons') || '{}') || {}; } catch (e) { return {}; }
+}
+
+function rememberAppIcon(connId, url) {
+  const cache = appIconCache();
+  if (cache[connId] === url) return;
+  cache[connId] = url;
+  try { localStorage.setItem('remote_app_icons', JSON.stringify(cache)); } catch (e) { /* full: not kept */ }
+}
+
+/** Machine and Windows account of an RDP connection: apps with the same one share a session. */
+function windowsAccountKey(c) {
+  let settings = {};
+  try { settings = JSON.parse(c.settings_json || '{}') || {}; } catch (e) {}
+  const raw = String(c.username || '').trim();
+  const at = raw.indexOf('\\');
+  const [domain, user] = at >= 0 ? [raw.slice(0, at), raw.slice(at + 1)] : [String(settings.domain || '').trim(), raw];
+  return [String(c.host || '').trim().toLowerCase(), c.port, user.toLowerCase(), domain.toLowerCase()].join('|');
+}
+
+/** An open app session on the same machine and Windows account, which can start this app. */
+function appSessionFor(conn) {
+  if (conn.protocol !== 'rdp' || !isAppConnection(conn) || conn.view_only || conn.shareToken) return null;
+  const key = windowsAccountKey(conn);
+  return Object.values(state.paneTabs || {}).flat().find(t => t && t.conn && t.status === 'connected'
+    && t.socket && t.socket.readyState === WebSocket.OPEN
+    && !t.conn.shareToken && !t.conn.view_only && !t.conn.isPool
+    && t.conn.protocol === 'rdp' && isAppConnection(t.conn) && windowsAccountKey(t.conn) === key) || null;
+}
+
+/** Show an open session, in its pane or as a floating window. */
+function focusSession(sess) {
+  if (isFloatKey(sess.id)) {
+    if (sess.float && sess.float.minimized) restoreFloat(sess.id);
+    focusFloat(sess.id);
+    focusFloatSession(sess.id);
+  } else {
+    switchTab(sess.tabId);
+  }
+}
+
+/** Open an app in a running session: its window comes forward, or Windows starts it there. */
+function launchAppInSession(sess, conn) {
+  focusSession(sess);
+  const owned = (sess.appWindows || []).find(w => sess.appOwners && sess.appOwners[w.id] === conn.id);
+  if (owned) {
+    sess.socket.send(JSON.stringify({ type: 'app_window', id: owned.id, action: owned.minimized ? 'restore' : 'activate' }));
     return;
   }
-  if (!btn) {
-    btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'app-restore-btn';
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'app_restore' }));
-    });
-    bodyEl.appendChild(btn);
-  }
-  btn.textContent = count === 1 ? 'Show the minimised window' : `Show ${count} minimised windows`;
-  btn.title = 'Apps have no taskbar here: this brings minimised windows back';
+  sess.appLaunchQueue = sess.appLaunchQueue || [];
+  sess.appLaunchQueue.push(conn.id);
+  sess.socket.send(JSON.stringify({ type: 'app_launch', connection_id: conn.id }));
+  showToast(`Opening ${conn.name}…`);
 }
 
 /** At session start: check that a microphone may be used (the browser asks once). */
@@ -4620,7 +4794,9 @@ function renderPaneHeader(paneIndex) {
         ? ' <span class="pane-title-tag pane-rec-tag" title="This session is being recorded">REC</span>'
         : '';
       const poolTag = conn.isPool && sess.poolMember ? ` <span class="pane-pool-member" title="The pool sent you to this machine">→ ${escapeHtml(sess.poolMember)}</span>` : '';
-      titleEl.innerHTML = `${connIconHtml(conn.icon, conn.isPool ? 'pool' : conn.protocol, 'conn-icon-sm')} ${escapeHtml(conn.name)}${poolTag}${recTag}${viewOnlyTag}`;
+      // An app session names its active window (#50).
+      const appTag = sess.appTitle && sess.appTitle !== conn.name ? ` <span class="pane-title-note pane-app-title">${escapeHtml(sess.appTitle)}</span>` : '';
+      titleEl.innerHTML = `${connIconHtml(conn.icon, conn.isPool ? 'pool' : conn.protocol, 'conn-icon-sm')} ${escapeHtml(conn.name)}${appTag}${poolTag}${recTag}${viewOnlyTag}`;
     } else if (sess.parked && sess.lastConn) {
       const c = sess.lastConn;
       titleEl.innerHTML = `${connIconHtml(c.icon, c.protocol, 'conn-icon-sm')} ${escapeHtml(c.name)} <span class="pane-title-note">not connected</span>`;
@@ -4658,7 +4834,8 @@ function renderPaneTabs(paneIndex) {
   const active = state.panes[paneIndex];
   strip.innerHTML = list.map((t) => {
     const c = t.conn || t.lastConn;
-    const name = t.conn ? `${t.conn.name}${t.conn.isPool && t.poolMember ? ` → ${t.poolMember}` : ''}` : t.parked && c ? c.name : 'New tab';
+    // An app session's tab shows its active window (#50).
+    const name = t.conn ? (t.appTitle || `${t.conn.name}${t.conn.isPool && t.poolMember ? ` → ${t.poolMember}` : ''}`) : t.parked && c ? c.name : 'New tab';
     const icon = c ? connIconHtml(c.icon, c.protocol, 'conn-icon-sm') : '';
     const status = t.conn ? t.status : t.parked ? 'parked' : 'idle';
     const tip = t.conn ? `${t.conn.name} (${PROTOCOL_LABELS[t.conn.protocol] || t.conn.protocol}, ${status})`

@@ -599,8 +599,9 @@ impl Hub {
                             self.update_visibility().await;
                             return;
                         }
-                        // Only the owner sizes the session, answers password prompts and shares.
-                        Some("resize") | Some("auth") | Some("auth_cancel") => return,
+                        // Only the owner sizes the session, answers password prompts and shares,
+                        // and starts other apps in it (#50: those are checked against the owner's access).
+                        Some("resize") | Some("auth") | Some("auth_cancel") | Some("app_launch") => return,
                         Some(t) if t.starts_with("share_") => return,
                         Some("clipboard_push") if !(control && self.cfg.guest_clipboard) => return,
                         Some("refresh") => {}
@@ -979,9 +980,10 @@ fn view_only_allows(m: &Message) -> bool {
     let Some(v) = parse_control(t) else { return false };
     matches!(
         v.get("type").and_then(|x| x.as_str()).unwrap_or(""),
-        // Size and redraw; staying connected; the SSH login prompt; a minimised app window
-        // shown again; scrolling, Back/Forward, page dialogs and light/dark in a web app.
-        "resize" | "refresh" | "visibility" | "ping" | "auth" | "auth_cancel" | "app_restore" | "wheel" | "web_nav" | "web_dialog_reply" | "web_theme"
+        // Size and redraw; staying connected; the SSH login prompt; app windows shown again or
+        // brought forward from the app bar (#50); scrolling, Back/Forward, page dialogs and
+        // light/dark in a web app.
+        "resize" | "refresh" | "visibility" | "ping" | "auth" | "auth_cancel" | "app_restore" | "app_window" | "wheel" | "web_nav" | "web_dialog_reply" | "web_theme"
     )
 }
 
