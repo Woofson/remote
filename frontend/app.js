@@ -1285,6 +1285,27 @@ function setPaneLayout(layout, opts = {}) {
 
   const maxPanes = (layout === 1) ? 1 : (layout === 2 || layout === '2v' || layout === '2h') ? 2 : (layout === 3) ? 3 : 4;
 
+  // Sessions in panes this layout hides move as tabs into the panes that stay (#45), live and
+  // without reconnecting, instead of running on out of sight: pane 3 goes to pane 1, pane 4 to
+  // pane 2. Each receiving pane keeps showing what it showed, unless that was an empty tab.
+  let moved = 0;
+  const wasActive = state.activePaneIndex;
+  for (let i = maxPanes + 1; i <= 4; i++) {
+    const tabs = (state.paneTabs && state.paneTabs[i]) || [];
+    const keep = tabs.filter(t => t.conn || t.socket || t.lastConn);
+    if (!keep.length) continue;
+    const to = ((i - 1) % maxPanes) + 1;
+    const shown = state.panes[to];
+    const keepShown = shown && (shown.conn || shown.socket || shown.lastConn);
+    for (const t of keep) { moveTab(t.tabId, to); moved++; }
+    if (keepShown && findTab(shown.tabId)) switchTab(shown.tabId);
+  }
+  if (moved) {
+    // The pane that was selected stays selected; a hidden one hands over to where its tabs went.
+    activatePane(wasActive <= maxPanes ? wasActive : ((wasActive - 1) % maxPanes) + 1);
+    showToast(moved === 1 ? 'Moved 1 session into the remaining panes' : `Moved ${moved} sessions into the remaining panes`);
+  }
+
   // Show/Hide Panes WITHOUT disconnecting background sessions
   for (let i = 1; i <= 4; i++) {
     const paneEl = document.getElementById(`pane-${i}`);
