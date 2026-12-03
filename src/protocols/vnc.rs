@@ -329,6 +329,202 @@ fn perform_vnc_des_auth<S: Read + Write>(stream: &mut S, password: &str) -> Resu
     Ok(())
 }
 
+// ================= UltraVNC MS-Logon II (#23) =================
+
+/// UltraVNC's security types for logging in with a Windows account: MS-Logon II (64-bit
+/// Diffie-Hellman, older servers), III (X25519, credentials DES-CBC) and IV (X25519,
+/// credentials XChaCha20-Poly1305). Newer servers offer only III and IV.
+const SEC_ULTRA_MSLOGON2: u8 = 113;
+const SEC_ULTRA_MSLOGON3: u8 = 118;
+const SEC_ULTRA_MSLOGON4: u8 = 119;
+const SEC_ULTRA_MSLOGON: [u8; 3] = [SEC_ULTRA_MSLOGON4, SEC_ULTRA_MSLOGON3, SEC_ULTRA_MSLOGON2];
+/// UltraVNC's SecureVNC encryption plugin (DSM): only UltraVNC's own viewer can use it.
+const SEC_ULTRA_SECUREVNC: [u8; 2] = [114, 115];
+
+/// base^exp mod m on 64-bit numbers (UltraVNC's Diffie-Hellman uses these).
+fn pow_mod(base: u64, mut exp: u64, m: u64) -> u64 {
+    let m128 = m as u128;
+    let mut result: u128 = 1 % m128;
+    let mut b = (base as u128) % m128;
+    while exp > 0 {
+        if exp & 1 == 1 {
+            result = result * b % m128;
+        }
+        b = b * b % m128;
+        exp >>= 1;
+    }
+    result as u64
+}
+
+/// UltraVNC's "EncryptBytes2": DES in CBC mode with the shared key as both the key (bits
+/// mirrored, as everywhere in VNC) and the starting block.
+fn mslogon_encrypt(buf: &mut [u8], key: &[u8; 8]) {
+    let des_key = key.map(|b| b.reverse_bits());
+    let mut prev = *key;
+    for chunk in buf.chunks_mut(8) {
+        let mut block = [0u8; 8];
+        for (j, b) in block.iter_mut().enumerate() {
+            *b = chunk[j] ^ prev[j];
+        }
+        let enc = des_ecb_encrypt_block(&des_key, &block);
+        chunk.copy_from_slice(&enc);
+        prev = enc;
+    }
+}
+
+/// Log in with a Windows account: Diffie-Hellman key exchange (generator, modulus and the
+/// server's public value arrive as 8-byte numbers), then the username (256 bytes) and the
+/// password (64 bytes), zero-padded and encrypted with the shared key.
+fn perform_mslogon2_auth<S: Read + Write>(stream: &mut S, username: &str, password: &str) -> Result<(), String> {
+    let mut read8 = |what: &str| -> Result<u64, String> {
+        let mut b = [0u8; 8];
+        stream.read_exact(&mut b).map_err(|e| format!("UltraVNC MS-Logon: failed to read the {what}: {e}"))?;
+        Ok(u64::from_be_bytes(b))
+    };
+    let generator = read8("generator")?;
+    let modulus = read8("modulus")?;
+    let server_public = read8("server key")?;
+    if modulus < 3 {
+        return Err("UltraVNC MS-Logon: the server sent an invalid key exchange".into());
+    }
+    let mut random = [0u8; 8];
+    getrandom::getrandom(&mut random).map_err(|e| format!("UltraVNC MS-Logon: no random numbers: {e}"))?;
+    let private = u64::from_be_bytes(random) % (modulus - 2) + 1;
+    let public = pow_mod(generator, private, modulus);
+    let key = pow_mod(server_public, private, modulus).to_be_bytes();
+
+    let (user_bytes, pass_bytes) = (username.as_bytes(), password.as_bytes());
+    if user_bytes.len() > 255 || pass_bytes.len() > 63 {
+        return Err("UltraVNC MS-Logon: the username (255) or password (63 characters) is too long".into());
+    }
+    let mut user = [0u8; 256];
+    user[..user_bytes.len()].copy_from_slice(user_bytes);
+    let mut pass = [0u8; 64];
+    pass[..pass_bytes.len()].copy_from_slice(pass_bytes);
+    mslogon_encrypt(&mut user, &key);
+    mslogon_encrypt(&mut pass, &key);
+
+    let mut out = Vec::with_capacity(8 + 256 + 64);
+    out.extend_from_slice(&public.to_be_bytes());
+    out.extend_from_slice(&user);
+    out.extend_from_slice(&pass);
+    stream.write_all(&out).map_err(|e| format!("UltraVNC MS-Logon: failed to send the login: {e}"))?;
+    stream.flush().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// The fixed, zero-padded username (256) and password (64) buffers of MS-Logon.
+fn mslogon_buffers(username: &str, password: &str) -> Result<([u8; 256], [u8; 64]), String> {
+    let (u, p) = (username.as_bytes(), password.as_bytes());
+    if u.len() > 255 || p.len() > 63 {
+        return Err("UltraVNC MS-Logon: the username (255) or password (63 characters) is too long".into());
+    }
+    let mut user = [0u8; 256];
+    user[..u.len()].copy_from_slice(u);
+    let mut pass = [0u8; 64];
+    pass[..p.len()].copy_from_slice(p);
+    Ok((user, pass))
+}
+
+/// X25519 for MS-Logon III/IV: read the server's 32-byte key, send ours, return the shared secret.
+fn mslogon_x25519<S: Read + Write>(stream: &mut S) -> Result<Vec<u8>, String> {
+    use ring::agreement;
+    let mut server_pk = [0u8; 32];
+    stream.read_exact(&mut server_pk).map_err(|e| format!("UltraVNC MS-Logon: failed to read the server key: {e}"))?;
+    let rng = ring::rand::SystemRandom::new();
+    let private = agreement::EphemeralPrivateKey::generate(&agreement::X25519, &rng).map_err(|_| "UltraVNC MS-Logon: no key".to_string())?;
+    let public = private.compute_public_key().map_err(|_| "UltraVNC MS-Logon: no key".to_string())?;
+    let shared = agreement::agree_ephemeral(private, &agreement::UnparsedPublicKey::new(&agreement::X25519, server_pk), |s| s.to_vec())
+        .map_err(|_| "UltraVNC MS-Logon: the server's key is not valid".to_string())?;
+    stream.write_all(public.as_ref()).map_err(|e| format!("UltraVNC MS-Logon: failed to send our key: {e}"))?;
+    Ok(shared)
+}
+
+/// MS-Logon III: SHA-256 of the shared secret; its first 8 bytes encrypt the buffers as in II.
+fn perform_mslogon3_auth<S: Read + Write>(stream: &mut S, username: &str, password: &str) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    let shared = mslogon_x25519(stream)?;
+    let digest = Sha256::digest(&shared);
+    let mut key = [0u8; 8];
+    key.copy_from_slice(&digest[..8]);
+    let (mut user, mut pass) = mslogon_buffers(username, password)?;
+    mslogon_encrypt(&mut user, &key);
+    mslogon_encrypt(&mut pass, &key);
+    let mut out = Vec::with_capacity(320);
+    out.extend_from_slice(&user);
+    out.extend_from_slice(&pass);
+    stream.write_all(&out).map_err(|e| format!("UltraVNC MS-Logon: failed to send the login: {e}"))?;
+    stream.flush().map_err(|e| e.to_string())
+}
+
+/// Keyed BLAKE2b (libsodium's crypto_generichash) with N bytes of output.
+fn blake2b_keyed<N>(key: &[u8], label: &[u8]) -> Vec<u8>
+where
+    N: blake2::digest::typenum::Unsigned + blake2::digest::generic_array::ArrayLength<u8> + blake2::digest::typenum::IsLessOrEqual<blake2::digest::consts::U64>,
+    blake2::digest::typenum::LeEq<N, blake2::digest::consts::U64>: blake2::digest::typenum::NonZero,
+{
+    use blake2::digest::{KeyInit, Mac};
+    let mut mac = <blake2::Blake2bMac<N> as KeyInit>::new_from_slice(key).expect("BLAKE2b key of at most 64 bytes");
+    mac.update(label);
+    mac.finalize().into_bytes().to_vec()
+}
+
+/// HChaCha20 (the subkey step of XChaCha20, draft-irtf-cfrg-xchacha).
+fn hchacha20(key: &[u8; 32], nonce16: &[u8; 16]) -> [u8; 32] {
+    let mut st = [0u32; 16];
+    st[..4].copy_from_slice(&[0x6170_7865, 0x3320_646e, 0x7962_2d32, 0x6b20_6574]);
+    for i in 0..8 {
+        st[4 + i] = u32::from_le_bytes(key[i * 4..i * 4 + 4].try_into().unwrap());
+    }
+    for i in 0..4 {
+        st[12 + i] = u32::from_le_bytes(nonce16[i * 4..i * 4 + 4].try_into().unwrap());
+    }
+    fn qr(s: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
+        s[a] = s[a].wrapping_add(s[b]); s[d] = (s[d] ^ s[a]).rotate_left(16);
+        s[c] = s[c].wrapping_add(s[d]); s[b] = (s[b] ^ s[c]).rotate_left(12);
+        s[a] = s[a].wrapping_add(s[b]); s[d] = (s[d] ^ s[a]).rotate_left(8);
+        s[c] = s[c].wrapping_add(s[d]); s[b] = (s[b] ^ s[c]).rotate_left(7);
+    }
+    for _ in 0..10 {
+        qr(&mut st, 0, 4, 8, 12); qr(&mut st, 1, 5, 9, 13); qr(&mut st, 2, 6, 10, 14); qr(&mut st, 3, 7, 11, 15);
+        qr(&mut st, 0, 5, 10, 15); qr(&mut st, 1, 6, 11, 12); qr(&mut st, 2, 7, 8, 13); qr(&mut st, 3, 4, 9, 14);
+    }
+    let mut out = [0u8; 32];
+    for (i, w) in [st[0], st[1], st[2], st[3], st[12], st[13], st[14], st[15]].iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+    }
+    out
+}
+
+/// XChaCha20-Poly1305 (IETF), libsodium's combined form: ciphertext followed by the 16-byte tag.
+fn xchacha20poly1305_seal(key: &[u8; 32], nonce24: &[u8; 24], plain: &[u8]) -> Vec<u8> {
+    use ring::aead;
+    let subkey = hchacha20(key, nonce24[..16].try_into().unwrap());
+    let mut nonce12 = [0u8; 12];
+    nonce12[4..].copy_from_slice(&nonce24[16..]);
+    let sealing = aead::LessSafeKey::new(aead::UnboundKey::new(&aead::CHACHA20_POLY1305, &subkey).expect("32-byte key"));
+    let mut buf = plain.to_vec();
+    sealing
+        .seal_in_place_append_tag(aead::Nonce::assume_unique_for_key(nonce12), aead::Aad::empty(), &mut buf)
+        .expect("ChaCha20-Poly1305 seal");
+    buf
+}
+
+/// MS-Logon IV: key and the two nonces from keyed BLAKE2b of fixed labels; the buffers sealed
+/// with XChaCha20-Poly1305 (as UltraVNC's viewer and server do).
+fn perform_mslogon4_auth<S: Read + Write>(stream: &mut S, username: &str, password: &str) -> Result<(), String> {
+    use blake2::digest::consts::{U24, U32};
+    let shared = mslogon_x25519(stream)?;
+    let key: [u8; 32] = blake2b_keyed::<U32>(&shared, b"uvnc-mslogon4-key").try_into().unwrap();
+    let nonce_user: [u8; 24] = blake2b_keyed::<U24>(&shared, b"uvnc-mslogon4-user").try_into().unwrap();
+    let nonce_pass: [u8; 24] = blake2b_keyed::<U24>(&shared, b"uvnc-mslogon4-passwd").try_into().unwrap();
+    let (user, pass) = mslogon_buffers(username, password)?;
+    let mut out = xchacha20poly1305_seal(&key, &nonce_user, &user);
+    out.extend_from_slice(&xchacha20poly1305_seal(&key, &nonce_pass, &pass));
+    stream.write_all(&out).map_err(|e| format!("UltraVNC MS-Logon: failed to send the login: {e}"))?;
+    stream.flush().map_err(|e| e.to_string())
+}
+
 fn perform_vencrypt_plain_auth<S: Read + Write>(
     stream: &mut S,
     username: &str,
@@ -510,7 +706,16 @@ pub fn connect_and_handshake_vnc(
         // - Else if type 2 (VncAuth) is offered, select 2
         // - Else if type 19 (VeNCrypt - TigerVNC/WayVNC/QEMU) is offered, select 19
         // - Else if type 16 (Tight) is offered, select 16
-        let selected_type = if !password.is_empty() && sec_types.contains(&2) {
+        // UltraVNC with MS-Logon II offers only that (plus markers 17/117 that are no login):
+        // log in with the connection's Windows account.
+        let mslogon = SEC_ULTRA_MSLOGON.into_iter().find(|t| sec_types.contains(t));
+        let selected_type = if let (Some(t), false) = (mslogon, username.is_empty()) {
+            t
+        } else if mslogon.is_some() && !sec_types.iter().any(|t| matches!(t, 1 | 2 | 16 | 19)) {
+            return Err("This UltraVNC server asks for a Windows login (MS-Logon). Enter the Windows username (DOMAIN\\user or user) and password in the connection.".into());
+        } else if !sec_types.iter().any(|t| matches!(t, 1 | 2 | 16 | 19)) && sec_types.iter().any(|t| SEC_ULTRA_SECUREVNC.contains(t)) {
+            return Err("This UltraVNC server requires its SecureVNC encryption plugin, which only UltraVNC's own viewer can use. In UltraVNC's settings, turn the encryption plugin off (keep VNC on a trusted network).".into());
+        } else if !password.is_empty() && sec_types.contains(&2) {
             2u8
         } else if sec_types.contains(&1) {
             1u8
@@ -522,7 +727,7 @@ pub fn connect_and_handshake_vnc(
             16u8
         } else {
             return Err(format!(
-                "VNC server requires unsupported security types {:?}. Supported: None (1), VNC Password (2), Tight (16), VeNCrypt/TLS (19).",
+                "VNC server requires unsupported security types {:?}. Supported: None (1), VNC Password (2), Tight (16), VeNCrypt/TLS (19), UltraVNC MS-Logon II/III/IV (113, 118, 119).",
                 sec_types
             ));
         };
@@ -542,6 +747,21 @@ pub fn connect_and_handshake_vnc(
             }
             2 => {
                 perform_vnc_des_auth(&mut tcp_stream, password)?;
+                check_security_result(&mut tcp_stream, is_rfb_38)?;
+                VncStream::Plain(tcp_stream)
+            }
+            SEC_ULTRA_MSLOGON4 => {
+                perform_mslogon4_auth(&mut tcp_stream, username, password)?;
+                check_security_result(&mut tcp_stream, is_rfb_38)?;
+                VncStream::Plain(tcp_stream)
+            }
+            SEC_ULTRA_MSLOGON3 => {
+                perform_mslogon3_auth(&mut tcp_stream, username, password)?;
+                check_security_result(&mut tcp_stream, is_rfb_38)?;
+                VncStream::Plain(tcp_stream)
+            }
+            SEC_ULTRA_MSLOGON2 => {
+                perform_mslogon2_auth(&mut tcp_stream, username, password)?;
                 check_security_result(&mut tcp_stream, is_rfb_38)?;
                 VncStream::Plain(tcp_stream)
             }
@@ -1821,6 +2041,44 @@ fn string_to_latin1(text: &str) -> Vec<u8> {
 #[cfg(test)]
 mod clipboard_tests {
     use super::*;
+
+    #[test]
+    fn mslogon_key_exchange_and_encryption() {
+        // Both sides reach the same key.
+        let (g, m) = (5u64, 2_147_483_647u64);
+        let (a, b) = (123_456_789u64, 987_654_321u64);
+        let (pa, pb) = (pow_mod(g, a, m), pow_mod(g, b, m));
+        assert_eq!(pow_mod(pb, a, m), pow_mod(pa, b, m));
+        assert_eq!(pow_mod(2, 10, 1000), 24);
+        // CBC: equal plaintext blocks give different encrypted blocks; same input, same output.
+        let key = [1, 2, 3, 4, 5, 6, 7, 8];
+        let mut x = [0u8; 64];
+        let mut y = [0u8; 64];
+        mslogon_encrypt(&mut x, &key);
+        mslogon_encrypt(&mut y, &key);
+        assert_eq!(x, y);
+        assert_ne!(x[0..8], x[8..16]);
+    }
+
+    #[test]
+    fn xchacha_building_blocks() {
+        // HChaCha20 test vector from draft-irtf-cfrg-xchacha-03, section 2.2.1.
+        let key: [u8; 32] = core::array::from_fn(|i| i as u8);
+        let nonce = [0, 0, 0, 0x09, 0, 0, 0, 0x4a, 0, 0, 0, 0, 0x31, 0x41, 0x59, 0x27];
+        let expect = [
+            0x82413b42u32, 0x27b27bfe, 0xd30e4250, 0x8a877d73, 0xa0f9e4d5, 0x8a74a853, 0xc12ec413, 0x26d3ecdc,
+        ];
+        let out = hchacha20(&key, &nonce);
+        for (i, w) in expect.iter().enumerate() {
+            assert_eq!(u32::from_be_bytes(out[i * 4..i * 4 + 4].try_into().unwrap()), *w, "word {i}");
+        }
+        // Sealing adds the 16-byte tag; the two MS-Logon buffers become 272 and 80 bytes.
+        let sealed = xchacha20poly1305_seal(&[7; 32], &[9; 24], &[0u8; 256]);
+        assert_eq!(sealed.len(), 272);
+        // Keyed BLAKE2b gives the requested length.
+        use blake2::digest::consts::U24;
+        assert_eq!(blake2b_keyed::<U24>(&[1; 32], b"uvnc-mslogon4-user").len(), 24);
+    }
 
     #[test]
     fn latin1_clipboard_round_trip() {

@@ -71,6 +71,7 @@ Press **+** in the connections list.
 | :--- | :--- | :--- | :--- |
 | A Windows PC or server | RDP | 3389 | Turn on Remote Desktop in Windows (Settings > System > Remote Desktop). Windows Home cannot be reached over RDP. Log in with the Windows account; for a domain, `DOMAIN\user`. |
 | A Linux desktop | VNC or RDP | 5900 / 3389 | Needs a VNC server (for example the desktop's own screen sharing) or an RDP server on the Linux machine. |
+| A Windows PC over VNC (UltraVNC) | VNC | 5900 | For Windows Home, or to see the console itself. See [UltraVNC](#ultravnc) below. |
 | A Linux server, router or switch | SSH | 22 | Password, key or OpenSSH certificate. |
 | Old network gear | Telnet | 23 | Not encrypted; use only on a trusted network. |
 | The Remote server itself | Local shell | | Already there as "Local Host Terminal" for admins. In Docker it opens a shell inside the container. |
@@ -137,6 +138,24 @@ Browsers only allow copying to the clipboard, the microphone in remote desktops 
 | Branding of the login and lock screens | Admin > Branding |
 | Direct links for bookmarks and desktop shortcuts | The link button on a connection, or the connection editor |
 | Move connections to another Remote (all, some or one) | Admin > Connections, Export and Import; see below |
+
+## UltraVNC
+
+UltraVNC on Windows works with two ways of logging in:
+
+- **VNC password** (UltraVNC's default): enter it as the connection's password; leave the username empty. VNC passwords are at most 8 characters.
+- **Windows account (MS-Logon)**: people log in with their own Windows account instead of one shared password. In the UltraVNC Server settings, on *Security*:
+  1. Tick **MS-Logon**; leave *New MS-Logon, multiple domains* off.
+  2. Click **Configure MS-Logon Groups** and enter `Administrators` (or the group your users are in) in **Group 1**. Groups 1 and 2 get full control, Group 3 may only watch. Do not rely on "local administrators always have access" with empty groups: on Windows 11 that rejects the login.
+  3. Apply, and restart the UltraVNC service.
+
+  In Remote, enter the Windows username (`user`, or `DOMAIN\user`) and password in the connection. Remote supports all of UltraVNC's Windows-login versions (MS-Logon II, III and IV) and picks the newest the server offers.
+
+Recommended UltraVNC settings:
+
+- Under *Connection*, limit **Permitted IPs** to the Remote server's address, so only Remote can connect.
+- Leave UltraVNC's **encryption plugin** (SecureVNC) off: only UltraVNC's own viewer can use it, and Remote says so if it is on.
+- VNC between the Remote server and the PC is not encrypted (UltraVNC has no TLS): keep it on a trusted network. The browser side is protected by Remote's https.
 
 ## Moving connections to another Remote
 

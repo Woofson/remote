@@ -57,6 +57,9 @@ base64 = "0.22"
 flate2 = "1.1"
 hex = "0.4"
 sha2 = "0.10"
+# UltraVNC MS-Logon III/IV (#23): already in the build through rustls and others.
+ring = "0.17"
+blake2 = "0.10"
 aes-gcm = "0.10"
 getrandom = "0.2"
 # Legacy RDP (#42): MD5 for the old RDP security keys, big numbers for its RSA step.

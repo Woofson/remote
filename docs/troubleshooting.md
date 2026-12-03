@@ -20,6 +20,9 @@ When you ask for help, **Help > Support > Copy details** copies the Remote versi
 | :--- | :--- |
 | *Access denied: you do not have permission to use this connection* | An administrator or the connection's owner gives you access (Access tab of the connection). |
 | The session closes right away, with a reason under *Session Disconnected* | The reason says what the remote machine refused: wrong password, security mismatch, machine not reachable. Fix the login in the connection, or ask its owner. |
+| *This UltraVNC server asks for a Windows login (MS-Logon)* | UltraVNC is set to MS-Logon: enter the Windows username and password in the connection. |
+| *VNC authentication failed: authentication rejected* with a Windows login (UltraVNC) | Check the username and password, then UltraVNC's *Configure MS-Logon Groups*: the account's group (for example `Administrators`) must be in Group 1, 2 or 3. Empty groups reject everyone on Windows 11. Restart the UltraVNC service after a change. |
+| *This UltraVNC server requires its SecureVNC encryption plugin* | Turn UltraVNC's encryption plugin off in its settings; only UltraVNC's own viewer can use it. |
 | Windows XP or Server 2003 does not connect | Set the connection's Security to *Legacy* (General tab). Only on a trusted network. |
 | *Connection error*, or nothing happens | The machine may be off or unreachable from the Remote server. With Wake-on-LAN or a linked virtual machine, Remote can start it; otherwise switch it on first. |
 | "Starting…" or "Waking up…" takes long | The machine is starting; Remote connects as soon as it answers, within the waiting time set on the connection. |
