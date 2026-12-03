@@ -98,9 +98,20 @@ It is a single Rust program with the web interface built in and an embedded SQLi
 
 **New here? Follow [Getting started](docs/getting-started.md)**: install, first connection, https and the settings to check before others use Remote. All guides: [docs/](docs/README.md).
 
+Pick one:
+
 ```bash
-cargo install remoted   # or: git clone this repository and run cargo run --release
-remoted
+# Proxmox: a container with Remote, from the host's shell (run again to update)
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/Woofson/remote/main/scripts/proxmox-lxc.sh)"
+
+# Debian or Ubuntu: Remote as a service (run again to update)
+curl -fsSL https://raw.githubusercontent.com/Woofson/remote/main/scripts/install.sh | sudo bash
+
+# Docker: see docs/docker.md
+docker run -d --name remote -p 8088:8088 -v ./remote:/remote ghcr.io/woofson/remote:latest
+
+# From source
+cargo install remoted && remoted
 ```
 
 Open `http://localhost:8088` and sign in as `admin`. On first start Remote creates a random password for it, prints it in the console and saves it to `data/initial_admin_credentials.txt` (readable only by you). You choose your own password right after signing in, and the file is then deleted.
@@ -182,7 +193,7 @@ frontend/            Web interface (index.html, app.js, app.css), built into the
 
 ## Documentation
 
-[Getting started](docs/getting-started.md) · [Docker](docs/docker.md) · [Running Remote well](docs/best-practices.md) · [Using Remote](docs/using-remote.md) · [All guides](docs/README.md)
+[Getting started](docs/getting-started.md) · [Proxmox and Linux install](docs/install-lxc.md) · [Docker](docs/docker.md) · [Running Remote well](docs/best-practices.md) · [Using Remote](docs/using-remote.md) · [All guides](docs/README.md)
 
 ---
 

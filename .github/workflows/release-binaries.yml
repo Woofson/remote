@@ -1,0 +1,60 @@
+name: Build Linux binary for the release
+
+# When a release tag (v*) is pushed: build remoted for Linux x86_64 as one self-contained
+# (static, musl) file, and attach it to the GitHub release with a SHA-256 checksum.
+# Used by scripts/install.sh and scripts/proxmox-lxc.sh (#49).
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and attach to (e.g. v0.34.0)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  linux-x86_64:
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      ASSET: remoted-x86_64-linux.tar.gz
+    steps:
+      - name: Checkout the release
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Build a static binary (Alpine, musl)
+        run: |
+          docker run --rm -v "$PWD":/src -w /src -e LIBZ_SYS_STATIC=1 rust:1-alpine3.23 sh -c '
+            set -e
+            apk add --no-cache build-base cmake perl pkgconf linux-headers git >/dev/null
+            git config --global --add safe.directory /src
+            cargo build --release --locked
+            strip target/release/remoted
+          '
+          file target/release/remoted
+          target/release/remoted --version
+
+      - name: Package with checksum
+        run: |
+          mkdir dist
+          cp target/release/remoted LICENSE README.md dist/
+          tar -czf "$ASSET" -C dist remoted LICENSE README.md
+          sha256sum "$ASSET" > "$ASSET.sha256"
+          cat "$ASSET.sha256"
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # The release is usually created right after the tag; wait for it if needed.
+          for i in $(seq 1 60); do
+            gh release view "$TAG" >/dev/null 2>&1 && break
+            sleep 20
+          done
+          gh release upload "$TAG" "$ASSET" "$ASSET.sha256" --clobber

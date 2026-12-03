@@ -19,6 +19,20 @@ Or download [`docker-compose.yml`](../docker-compose.yml) and run `docker compos
 
 Everything Remote keeps ends up in the `./remote` folder: `config.toml`, the database, the secret key, files and recordings. Back up that one folder.
 
+### Proxmox container, or a Debian / Ubuntu machine
+
+One command, no Docker: on a Proxmox host it creates a container with Remote in it; on Debian or Ubuntu it installs Remote as a service. Run it again to update.
+
+```bash
+# In the Proxmox host's shell:
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/Woofson/remote/main/scripts/proxmox-lxc.sh)"
+
+# On a Debian or Ubuntu machine:
+curl -fsSL https://raw.githubusercontent.com/Woofson/remote/main/scripts/install.sh | sudo bash
+```
+
+See [install-lxc.md](install-lxc.md) for the questions, options, web apps and updating.
+
 ### From crates.io
 
 Needs Rust (from [rustup.rs](https://rustup.rs)) and a few build tools. On Debian or Ubuntu: `sudo apt install build-essential cmake perl pkg-config libssl-dev zlib1g-dev`.

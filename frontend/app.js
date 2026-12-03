@@ -10606,6 +10606,7 @@ function renderHelpStart() {
     card('data-help-page="support"', 'Support', 'Version, details for a bug report, where to ask.'),
     has('getting-started') ? card('data-help-guide="getting-started"', 'Setting up Remote', 'Install, first connection, https, adding people.') : '',
     has('docker') ? card('data-help-guide="docker"', 'Docker', 'Compose, backups, updates, logs and troubleshooting.') : '',
+    has('install-lxc') ? card('data-help-guide="install-lxc"', 'Proxmox and Linux install', 'One command: a Proxmox container, or a service on Debian or Ubuntu.') : '',
     has('best-practices') ? card('data-help-guide="best-practices"', 'Running Remote well', 'Security, backups, updates, monitoring and sizing.') : '',
   ];
   document.getElementById('help-start-cards').innerHTML = cards.join('');

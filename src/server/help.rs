@@ -15,6 +15,7 @@ const GUIDES: &[(&str, &str, bool)] = &[
     ("troubleshooting", "Troubleshooting", false),
     ("getting-started", "Setting up Remote", true),
     ("docker", "Docker", true),
+    ("install-lxc", "Proxmox and Linux install", true),
     ("best-practices", "Running Remote well", true),
     ("https", "HTTPS", true),
     ("reverse-proxy", "Reverse proxy", true),

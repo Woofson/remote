@@ -10,6 +10,7 @@ For everyone:
 For administrators:
 
 - **[Getting started](getting-started.md)**: install, first sign-in, first connection, https, securing it, adding people, updating, troubleshooting.
+- **[Proxmox and Linux install](install-lxc.md)**: one command for a Proxmox container or a Debian/Ubuntu service, updates with the same command, optional web apps.
 - **[Docker](docker.md)**: the Compose file explained, the data folder, backups, updates and version pinning, logs, reverse proxy, moving hosts, troubleshooting.
 - **[Running Remote well](best-practices.md)**: security, backups, updates, monitoring and sizing, with a checklist.
 - **[HTTPS](https.md)**: built-in https with a self-signed certificate or your own.

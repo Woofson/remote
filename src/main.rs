@@ -11,6 +11,11 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Answered before anything else is read or started (install scripts ask for it).
+    if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V" | "version")) {
+        println!("remoted {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -49,11 +54,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             reset_admin_password(&db, db_dir)?;
             return Ok(());
         }
+        Some("web-apps") => {
+            web_apps_command(&db, std::env::args().nth(2).as_deref(), std::env::args().nth(3).as_deref())?;
+            return Ok(());
+        }
         Some(other) => {
             eprintln!("Unknown command '{}'.\n", other);
             eprintln!("Usage:");
             eprintln!("    remoted                        Start the server");
             eprintln!("    remoted reset-admin-password   Give the built-in admin a new password (run on the Remote machine)");
+            eprintln!("    remoted web-apps on <host:port> Switch web apps on with this browser host (e.g. 127.0.0.1:9222)");
+            eprintln!("    remoted web-apps off           Switch web apps off");
+            eprintln!("    remoted --version              Show the version");
             std::process::exit(2);
         }
     }
@@ -214,6 +226,32 @@ fn bootstrap_admin(db: &Database, data_dir: &Path) -> Result<(), Box<dyn std::er
 
 /// `remoted reset-admin-password`: new generated password for the built-in admin, re-enabled,
 /// role admin, must change at next login, all its logins ended. Creates the account if it is gone.
+/// Web apps (#44) from the command line, for install scripts (#49): no admin login needed on
+/// the machine itself. Same setting as Admin > Web apps.
+fn web_apps_command(db: &Database, action: Option<&str>, host: Option<&str>) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let (enabled, host) = match (action, host) {
+        (Some("on"), Some(h)) if !h.trim().is_empty() => (true, h.trim().to_string()),
+        (Some("off"), _) => {
+            let old: serde_json::Value = db.get_setting("web_apps")?.and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
+            (false, old.get("browser_host").and_then(|v| v.as_str()).unwrap_or("").to_string())
+        }
+        _ => return Err("Usage: remoted web-apps on <host:port>   or   remoted web-apps off".into()),
+    };
+    let value = serde_json::json!({ "enabled": enabled, "browser_host": host });
+    db.set_setting("web_apps", &value.to_string())?;
+    db.log_audit(
+        None,
+        "system",
+        "WEB_APPS_SETTINGS_CHANGED",
+        None,
+        None,
+        Some(&format!("web apps {} from the command line, browser host {}", if enabled { "on" } else { "off" }, if host.is_empty() { "-" } else { &host })),
+        None,
+    );
+    println!("Web apps {}{}", if enabled { "on, browser host " } else { "off" }, if enabled { host.as_str() } else { "" });
+    Ok(())
+}
+
 fn reset_admin_password(db: &Database, data_dir: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let password = generate_password();
     let hash = hash_password(&password)?;

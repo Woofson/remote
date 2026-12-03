@@ -5,7 +5,7 @@
 #   docker compose pull && docker compose up -d     update
 services:
   remote:
-    # :latest follows every release; pin a version (e.g. :0.33.0, or :0.33 for its fixes) to
+    # :latest follows every release; pin a version (e.g. :0.34.0, or :0.34 for its fixes) to
     # update only when you choose.
     image: ghcr.io/woofson/remote:latest
     container_name: remote
