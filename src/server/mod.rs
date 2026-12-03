@@ -209,6 +209,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/connections/:id/wake", post(api_wake_connection))
         .route("/api/connections/:id/power", post(vms::api_vm_power))
         .route("/api/vm-states", get(vms::api_vm_states))
+        .route("/api/sessions/active", get(api_active_sessions))
         .route("/api/launcher", get(launcher::api_get_launcher))
         .route("/api/admin/launcher", put(launcher::api_set_launcher))
         .route("/api/admin/access", get(access::api_get_access).put(access::api_set_access))
@@ -1412,6 +1413,48 @@ pub async fn api_list_connections(
     }
 
     Ok(Json(connections))
+}
+
+/// Who is using the connections this user can see right now (#45): per connection the number
+/// of open sessions and how many are the user's own. Names and how long each session has run
+/// only for admins and the connection's owner. A pool adds up its machines.
+pub async fn api_active_sessions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = extract_claims(&state, &headers)?;
+    let user = state
+        .db
+        .get_user_by_id(&claims.sub)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))))?
+        .ok_or_else(|| (StatusCode::UNAUTHORIZED, Json(json!({ "error": "User not found" }))))?;
+    let conns = state
+        .db
+        .list_connections_for_user(&user)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))))?;
+    let admin = user.role == "admin";
+    let mut out = serde_json::Map::new();
+    for c in &conns {
+        let ids = match (c.protocol == "pool").then(|| pools::pool_settings(&c.settings_json)).flatten() {
+            Some(p) => p.members,
+            None => vec![c.id.clone()],
+        };
+        let mut sessions: Vec<pools::SessionUser> = ids.iter().flat_map(|id| state.active.users(id)).collect();
+        if sessions.is_empty() {
+            continue;
+        }
+        sessions.sort_by_key(|u| u.started);
+        let mine = sessions.iter().filter(|u| u.user_id == user.id).count();
+        let mut entry = json!({ "count": sessions.len(), "mine": mine });
+        if admin || c.created_by.as_deref() == Some(user.id.as_str()) {
+            entry["users"] = sessions
+                .iter()
+                .map(|u| json!({ "name": u.name, "you": u.user_id == user.id, "minutes": u.started.elapsed().as_secs() / 60 }))
+                .collect();
+        }
+        out.insert(c.id.clone(), entry);
+    }
+    Ok(Json(Value::Object(out)))
 }
 
 #[derive(Deserialize)]
@@ -3071,9 +3114,12 @@ pub async fn ws_tunnel_handler(
     };
 
     let active = state.active.clone();
+    let active_name = user.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| user.username.clone());
+    let active_user = user.id.clone();
     Ok(ws.on_upgrade(move |mut socket| async move {
-        // Counted as open until this session ends (how busy pool members are, #39).
-        let _active = active.start(&conn_rec.id);
+        // Counted as open until this session ends (how busy pool members are, #39; who is
+        // using a connection, #45).
+        let _active = active.start(&conn_rec.id, &active_user, &active_name);
         let mut hub_cfg = hub_cfg;
         match recorder {
             Some(Ok(rec)) => hub_cfg.recorder = Some(rec),

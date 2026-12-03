@@ -4357,6 +4357,21 @@ html.touch-ui .remote-pane.maximized-pane:has(> .pane-body > .pane-tab-body.has-
 .vm-state.running { color: var(--woofson-success, #10b981); border-color: color-mix(in srgb, var(--woofson-success, #10b981) 40%, transparent); }
 .vm-state.paused { color: var(--woofson-accent, #f59e0b); border-color: color-mix(in srgb, var(--woofson-accent, #f59e0b) 40%, transparent); }
 .vm-state.stopped { color: var(--woofson-text-muted); }
+/* Someone is using this connection right now (#45); "mine" when all sessions are the user's own. */
+.in-use {
+  font-size: 10px;
+  padding: 1px 6px;
+  margin-left: 6px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--woofson-accent, #f59e0b) 40%, transparent);
+  color: var(--woofson-accent, #f59e0b);
+  white-space: nowrap;
+  cursor: default;
+}
+.in-use::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 4px; vertical-align: 1px; background: currentColor; animation: in-use-pulse 2.4s ease-in-out infinite; }
+.in-use.mine { color: var(--woofson-success, #10b981); border-color: color-mix(in srgb, var(--woofson-success, #10b981) 40%, transparent); }
+@keyframes in-use-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .in-use::before { animation: none; } }
 .vm-power-menu {
   position: fixed;
   min-width: 200px;

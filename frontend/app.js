@@ -1509,6 +1509,7 @@ async function loadConnections() {
       renderConnectionsTable();
       if (launcherVisible()) renderLauncher();
       refreshVmStates();
+      refreshInUse();
     }
   } catch (err) {
     console.error('Failed to load connections:', err);
@@ -1518,6 +1519,7 @@ async function loadConnections() {
 function openConnectionsModal() {
   document.getElementById('connections-modal').style.display = 'flex';
   renderConnectionsTable();
+  refreshInUse();
   // Keys go to the window, so typing starts a search (not into a session behind it).
   if (!isTouchDevice()) {
     const box = document.getElementById('connections-box');
@@ -1626,6 +1628,8 @@ function setupDirectory() {
         renderConnectionsTable();
         return;
       }
+      const iu = e.target.closest('[data-in-use]');
+      if (iu && isTouchDevice()) { showInUseDetails(iu); return; }
       const btn = e.target.closest('[data-dir-action]');
       if (!btn) {
         // Phones: a tap on a card shows its buttons (and hides those of the card shown before).
@@ -1717,7 +1721,7 @@ function renderConnectionsTable() {
           ${connIconHtml(c.icon, c.protocol)}
           <div class="dir-main">
             <div class="dir-name">${escapeHtml(c.name)} ${connTags(c).map((t) => `<span class="dir-tag" data-dir-tag="${escapeHtml(t)}">${escapeHtml(t)}</span>`).join('')}</div>
-            <div class="dir-sub"><span class="pane-protocol-badge">${PROTOCOL_LABELS[c.protocol] || c.protocol}</span><code>${target}</code>${vmStateBadge(c)}${connectionAccessLine(c).replace('conn-access-line', 'dir-access')}</div>
+            <div class="dir-sub"><span class="pane-protocol-badge">${PROTOCOL_LABELS[c.protocol] || c.protocol}</span><code>${target}</code>${vmStateBadge(c)}${inUseBadge(c)}${connectionAccessLine(c).replace('conn-access-line', 'dir-access')}</div>
           </div>
           <div class="dir-policies">${policies}</div>
           <div class="dir-actions">
@@ -8872,6 +8876,7 @@ function showLauncher() {
   document.getElementById('btn-header-home')?.classList.add('active');
   renderLauncher();
   refreshVmStates();
+  refreshInUse();
   // Keys go to the Home page, so typing starts a search.
   if (!isTouchDevice()) setTimeout(() => { el.tabIndex = -1; el.focus({ preventScroll: true }); }, 0);
 }
@@ -8984,7 +8989,7 @@ function launcherTile(c) {
       <button class="ltile-main" ${launcherArrange ? 'tabindex="-1"' : `data-launch="${id}"`} title="${launcherArrange ? 'Drag to change the order' : `Open ${escapeHtml(launcherName(c))}${launcherName(c) !== c.name ? ` (${escapeHtml(c.name)})` : ''}`}">
         <span class="ltile-icon">${connIconHtml(launcherIcon(c), c.protocol, 'conn-icon-xl')}</span>
         <span class="ltile-name">${escapeHtml(launcherName(c))}</span>
-        <span class="ltile-sub">${vm ? vmStateBadge(c) : `<span class="ltile-kind">${escapeHtml(kind)}</span>`}</span>
+        <span class="ltile-sub">${vm ? vmStateBadge(c) : `<span class="ltile-kind">${escapeHtml(kind)}</span>`}${launcherArrange ? '' : inUseBadge(c)}</span>
       </button>
       <div class="ltile-corner">${pin}${power}</div>
       ${arrange}
@@ -9382,6 +9387,8 @@ function setupLauncher() {
       else moveLauncherGroup(g.dataset.groupKey, Number(g.dataset.groupMove));
       return;
     }
+    const iu = e.target.closest('[data-in-use]');
+    if (iu && isTouchDevice()) { showInUseDetails(iu); return; }
     const t = e.target.closest('[data-launch],[data-launcher-pin],[data-launcher-power],[data-launcher-move],[data-launcher-hide],[data-launcher-edit]');
     if (!t) return;
     if (t.dataset.launch) launchFromHome(t.dataset.launch);
@@ -9759,6 +9766,86 @@ async function refreshVmStates() {
 setInterval(() => {
   const modal = document.getElementById('connections-modal');
   if (document.visibilityState === 'visible' && ((modal && modal.style.display !== 'none') || launcherVisible())) refreshVmStates();
+}, 15000);
+
+// ---- Who is using a connection right now (#45) ----
+// Everyone sees that a connection is in use and how many of the sessions are their own;
+// admins and the connection's owner also see who and for how long (hover, or tap on touch).
+state.inUse = {};
+let inUseJson = '{}';
+let inUseBusy = false;
+
+/** Sessions of this connection open in this browser tab (panes, tabs and floating windows). */
+function localSessionCount(connId) {
+  let n = 0;
+  for (const list of Object.values(state.paneTabs || {})) {
+    n += list.filter((t) => t.socket && t.conn && t.conn.id === connId).length;
+  }
+  return n;
+}
+
+function minutesText(m) {
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  return `${h} h ${m % 60} min`;
+}
+
+/** The details shown on hover (and tap): one line per session. */
+function inUseDetails(c, u) {
+  const lines = [];
+  if (u.users) {
+    lines.push('In use by:');
+    for (const p of u.users) lines.push(`${p.name}${p.you ? ' (you)' : ''}, ${minutesText(p.minutes)}`);
+  } else {
+    const others = u.count - u.mine;
+    lines.push(`In use: ${u.count} session${u.count === 1 ? '' : 's'}`);
+    if (u.mine) lines.push(`${u.mine} of them yours, ${others} by others`);
+  }
+  const elsewhere = u.mine - localSessionCount(c.id);
+  if (elsewhere > 0) lines.push(`You have ${elsewhere} session${elsewhere === 1 ? '' : 's'} open in another tab or device`);
+  return lines;
+}
+
+function inUseBadge(c) {
+  const u = (state.inUse || {})[c.id];
+  if (!u || !u.count) return '';
+  const mineOnly = u.mine === u.count;
+  const label = u.count > 1 ? `In use · ${u.count}` : 'In use';
+  return `<span class="in-use${mineOnly ? ' mine' : ''}" data-in-use="1" title="${escapeHtml(inUseDetails(c, u).join('\n'))}">${label}</span>`;
+}
+
+/** Touch screens have no hover: a tap on the badge shows the details instead of connecting. */
+function showInUseDetails(el) {
+  showToast(el.title.split('\n').join('; ').replace('In use by:;', 'In use by'), 'info');
+}
+
+async function refreshInUse() {
+  if (inUseBusy || !state.currentUser) return;
+  inUseBusy = true;
+  try {
+    const res = await apiFetch('api/sessions/active');
+    if (res.ok) {
+      const data = await res.json();
+      const json = JSON.stringify(data);
+      if (json !== inUseJson) {
+        inUseJson = json;
+        state.inUse = data;
+        renderConnectionsTable();
+        if (launcherVisible() && !launcherArrange) renderLauncher();
+      }
+    }
+  } catch (e) {
+    // Keep the last known state.
+  } finally {
+    inUseBusy = false;
+  }
+}
+
+// Refresh while Home or the connections list is open.
+setInterval(() => {
+  const modal = document.getElementById('connections-modal');
+  if (document.visibilityState === 'visible' && ((modal && modal.style.display !== 'none') || launcherVisible())) refreshInUse();
 }, 15000);
 
 function closeVmPowerMenu() {

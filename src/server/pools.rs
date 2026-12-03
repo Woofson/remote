@@ -60,44 +60,66 @@ pub fn validate_pool(state: &AppState, settings_json: &str) -> Result<PoolSettin
     Ok(p)
 }
 
-/// Open Remote sessions per connection: the "how busy" of pool members, and when the last
-/// session of a connection ended (idle virtual machines, #9).
+/// Open Remote sessions per connection: the "how busy" of pool members, who is using a
+/// connection right now (#45), and when the last session of a connection ended (idle virtual
+/// machines, #9). Kept in memory only; it starts empty when Remote starts.
 #[derive(Default)]
-pub struct ActiveSessions(Mutex<HashMap<String, usize>>, Mutex<HashMap<String, std::time::Instant>>);
+pub struct ActiveSessions {
+    open: Mutex<HashMap<String, Vec<(u64, SessionUser)>>>,
+    ended: Mutex<HashMap<String, std::time::Instant>>,
+    next: std::sync::atomic::AtomicU64,
+}
+
+/// Who opened a session, and when.
+#[derive(Clone)]
+pub struct SessionUser {
+    pub user_id: String,
+    /// Display name, else username.
+    pub name: String,
+    pub started: std::time::Instant,
+}
 
 pub struct ActiveGuard {
     owner: Arc<ActiveSessions>,
     id: String,
+    key: u64,
 }
 
 impl ActiveSessions {
     pub fn count(&self, id: &str) -> usize {
-        self.0.lock().get(id).copied().unwrap_or(0)
+        self.open.lock().get(id).map_or(0, Vec::len)
+    }
+
+    /// The sessions open on this connection, oldest first.
+    pub fn users(&self, id: &str) -> Vec<SessionUser> {
+        self.open.lock().get(id).map(|v| v.iter().map(|(_, u)| u.clone()).collect()).unwrap_or_default()
     }
 
     /// When the last session of this connection ended (since Remote started).
     pub fn last_end(&self, id: &str) -> Option<std::time::Instant> {
-        self.1.lock().get(id).copied()
+        self.ended.lock().get(id).copied()
     }
 
     /// Count a session until the returned guard is dropped (the session ends).
-    pub fn start(self: &Arc<Self>, id: &str) -> ActiveGuard {
-        *self.0.lock().entry(id.to_string()).or_insert(0) += 1;
-        ActiveGuard { owner: self.clone(), id: id.to_string() }
+    pub fn start(self: &Arc<Self>, id: &str, user_id: &str, name: &str) -> ActiveGuard {
+        let key = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let user = SessionUser { user_id: user_id.to_string(), name: name.to_string(), started: std::time::Instant::now() };
+        self.open.lock().entry(id.to_string()).or_default().push((key, user));
+        ActiveGuard { owner: self.clone(), id: id.to_string(), key }
     }
 }
 
 impl Drop for ActiveGuard {
     fn drop(&mut self) {
-        let mut map = self.owner.0.lock();
-        if let Some(n) = map.get_mut(&self.id) {
-            *n = n.saturating_sub(1);
-            if *n == 0 {
+        let mut map = self.owner.open.lock();
+        if let Some(list) = map.get_mut(&self.id) {
+            list.retain(|(k, _)| *k != self.key);
+            if list.is_empty() {
                 map.remove(&self.id);
             }
         }
         drop(map);
-        self.owner.1.lock().insert(self.id.clone(), std::time::Instant::now());
+        self.owner.ended.lock().insert(self.id.clone(), std::time::Instant::now());
     }
 }
 
@@ -180,12 +202,15 @@ mod tests {
         assert!(pool_settings(r#"{"wol_mac":"x"}"#).is_none());
 
         let active = Arc::new(ActiveSessions::default());
-        let g1 = active.start("a");
-        let g2 = active.start("a");
+        let g1 = active.start("a", "u1", "Ann");
+        let g2 = active.start("a", "u2", "Bob");
         assert_eq!(active.count("a"), 2);
         drop(g1);
         assert_eq!(active.count("a"), 1);
+        let left: Vec<String> = active.users("a").into_iter().map(|u| u.name).collect();
+        assert_eq!(left, vec!["Bob"], "the session that ended is the one removed");
         drop(g2);
         assert_eq!(active.count("a"), 0);
+        assert!(active.last_end("a").is_some());
     }
 }
