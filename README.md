@@ -24,6 +24,8 @@ It is a single Rust program with the web interface built in and an embedded SQLi
 | ![Home page with pinned, desktop, app and terminal tiles](assets/screenshots/home.webp) | ![A single Windows app (Notepad) without the desktop around it](assets/screenshots/single-app.webp) |
 | **Web apps** | **Who is using what** |
 | ![A dashboard from the local network opened as a web app in a pane, in dark mode](assets/screenshots/web-app.webp) | ![Connections list with an In use badge and who is using it](assets/screenshots/in-use.webp) |
+| **Built-in help** | **Guided tour** |
+| ![Help center showing the Docker guide, with all guides and search](assets/screenshots/help.webp) | ![Guided tour highlighting the Home page tiles](assets/screenshots/tour.webp) |
 | **Connections** | **Themes** |
 | ![Connections list with icons, tags and assignments](assets/screenshots/connections.webp) | ![Theme picker in Settings](assets/screenshots/themes.webp) |
 | **Who has access** | **Assign many at once** |

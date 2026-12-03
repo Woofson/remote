@@ -6,6 +6,21 @@ All notable changes to Remote are documented here. The project follows [Semantic
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-03
+
+### Upgrading from 0.31.0
+- Nothing to do. Reload open browser tabs once (Ctrl+F5).
+- People who have used Remote before do not get the new tour or setup list; only people new to Remote do.
+
+### Added
+- **Help center** (#48): Help in the profile menu opens every guide built into Remote, so the help matches the installed version and works offline. Search over all guides, Getting started with the tour, Using Remote, Troubleshooting, Keyboard shortcuts, Browser setup, the administrator guides, and Support with a **Copy details** button for bug reports and where to ask. Each Admin page has a **?** that opens its guide at the right place; links to guides in the interface stay inside Remote. People who are not admins or operators see the user guides only.
+- **New guides**: [Using Remote](docs/using-remote.md) (everyday use, for everyone), [Troubleshooting](docs/troubleshooting.md), [Docker](docs/docker.md) (the Compose file explained, the data folder, backups and restoring, updates and version pinning, logs, reverse proxy, moving hosts) and [Running Remote well](docs/best-practices.md) (a checklist for security, backups, updates, monitoring and sizing).
+- **Guided tour** (#47): people new to Remote get a short tour at their first sign-in (after a required password change), pointing at the Home page, the connections list, panes, tabs, the session tools and the account menu; Next, Back, Skip and Esc; adapts to phones. Done or skipped is kept on the account. Help > Take the tour shows it again.
+- **Set up Remote list** (#47): the admin of a new installation gets a checklist on the Home page (own password, https, two-factor, email, first connection, adding people, optionally web apps), each with a button that goes there and ticked off automatically when done. It can be hidden.
+
+### Changed
+- `docker-compose.yml` explains version pinning, publishing only to the host, the time zone and an optional memory limit; the example config points to the guides.
+
 ## [0.31.0] - 2026-12-03
 
 ### Upgrading from 0.28.0

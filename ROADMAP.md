@@ -48,6 +48,8 @@ Day-to-day planning lives in [GitHub Issues](https://github.com/Woofson/remote/i
 - Who is using what: In use badges, and fewer panes move their sessions instead of hiding them ([#45](https://github.com/Woofson/remote/issues/45)).
 - Web apps: LAN web pages in a pane through a headless browser host, with light and dark ([#44](https://github.com/Woofson/remote/issues/44), first step).
 - View only enforced by the server for every protocol ([#46](https://github.com/Woofson/remote/issues/46)).
+- Guided tour for new users and a setup checklist for admins ([#47](https://github.com/Woofson/remote/issues/47)).
+- Built-in Help center with search, troubleshooting, support details and Docker and best-practice guides ([#48](https://github.com/Woofson/remote/issues/48)).
 
 ---
 
