@@ -51,6 +51,8 @@ Day-to-day planning lives in [GitHub Issues](https://github.com/Woofson/remote/i
 - Guided tour for new users and a setup checklist for admins ([#47](https://github.com/Woofson/remote/issues/47)).
 - Built-in Help center with search, troubleshooting, support details and Docker and best-practice guides ([#48](https://github.com/Woofson/remote/issues/48)).
 - One-command install: ready-made Linux program per release, install script for Debian/Ubuntu, Proxmox container helper ([#49](https://github.com/Woofson/remote/issues/49)).
+- Live session sharing: invite others to watch or help in a session ([#32](https://github.com/Woofson/remote/issues/32)).
+- UltraVNC sign-in with a Windows account (MS-Logon) ([#23](https://github.com/Woofson/remote/issues/23)).
 
 ---
 
@@ -62,8 +64,7 @@ Builds on the Proxmox integration (#9), pools (#39), the Home page (#10), tabs (
 
 ## Waiting for confirmation on real machines
 
-- Live session sharing ([#32](https://github.com/Woofson/remote/issues/32)) and Wake-on-LAN ([#35](https://github.com/Woofson/remote/issues/35)) are built and released; their issues close once confirmed on real machines.
-- RDP through a Remote Desktop Gateway ([#38](https://github.com/Woofson/remote/issues/38)) is on hold.
+- Wake-on-LAN ([#35](https://github.com/Woofson/remote/issues/35)) is built and released; its issue closes once a physical machine has been woken with it.
 
 ## Later
 
