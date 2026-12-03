@@ -92,6 +92,14 @@ Web apps are **off by default**. While they are off, the **Web app** connection 
 3. Give it a name and an icon, and assign it to people or groups in the **Access** tab, as for any connection.
 4. Save. The tile appears under **Apps** on the Home page.
 
+### Light or dark
+
+**Colours** in the connection editor:
+
+- **Follow Remote** (default): the page is dark while your Remote theme is dark and light while it is light, and switches along when you change the theme. Pages with their own dark mode (Proxmox with its theme on *Auto*, most modern dashboards) then use it.
+- **Light** or **Dark**: always that. *Dark* uses the page's own dark mode; a page without one stays light.
+- **Force dark**: the browser darkens pages that have no dark mode of their own. Pictures, charts and logos can look a little off.
+
 ### Self-signed certificates
 
 Many admin pages (Proxmox, NAS systems, routers) use a certificate they made themselves, which browsers do not trust on their own. Press **Check certificate** in the connection editor:

@@ -1068,6 +1068,13 @@
                 <button type="button" class="btn btn-secondary btn-sm" id="conn-web-cert-btn" onclick="checkWebCert()">Check certificate</button>
                 <span class="pw-hint" id="conn-web-cert-note"></span>
               </div>
+              <label for="conn-web-colors" style="font-size: 11px; font-weight: 600; margin-top: 8px; display: block;">Colours</label>
+              <select id="conn-web-colors" class="form-input">
+                <option value="follow">Follow Remote (dark with a dark Remote theme)</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark (the page's own dark mode, if it has one)</option>
+                <option value="force_dark">Force dark (also pages without a dark mode)</option>
+              </select>
               <p class="pw-hint">The browser host opens this page and Remote shows it here as a picture. Only pages on this address open; links to other sites are blocked. The web app's own login stays as it is.</p>
             </div>
 

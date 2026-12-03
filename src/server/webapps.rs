@@ -152,10 +152,10 @@ pub(super) async fn run_session(
     conn: WebConn,
     perms: &crate::db::ConnectionUserPerms,
     must_record: bool,
-    size: (u32, u32),
+    start: crate::protocols::web::WebStart,
 ) {
     match prepare(state, &conn, perms, must_record).await {
-        Ok(params) => crate::protocols::web::handle_web_session(socket, params, size).await,
+        Ok(params) => crate::protocols::web::handle_web_session(socket, params, start).await,
         Err(text) => {
             let msg = axum::extract::ws::Message::Text(json!({ "type": "error", "message": text }).to_string());
             let _ = socket.send(msg).await;
@@ -201,6 +201,9 @@ async fn prepare(
         ignore_cert,
         view_only,
         clipboard_out: perms.can_clipboard && matches!(allow_clipboard, "bidirectional" | "remote_to_host"),
+        colors: crate::protocols::web::Colors::from_setting(
+            serde_json::from_str::<Value>(settings_json).ok().as_ref().and_then(|v| v.get("web_colors")).and_then(Value::as_str),
+        ),
         clipboard_in: !view_only && perms.can_clipboard && matches!(allow_clipboard, "bidirectional" | "host_to_remote"),
     })
 }

@@ -73,6 +73,38 @@ pub struct WebParams {
     pub clipboard_out: bool,
     /// Pasting from the user's computer into the page is allowed.
     pub clipboard_in: bool,
+    /// Light or dark pages (the connection's "Colours" setting).
+    pub colors: Colors,
+}
+
+/// The connection's "Colours" setting.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Colors {
+    /// Dark when the user's Remote theme is dark, light otherwise (changes along).
+    Follow,
+    Light,
+    /// The page's own dark mode, where it has one.
+    Dark,
+    /// Dark even for pages without a dark mode: the browser darkens them itself.
+    ForceDark,
+}
+
+impl Colors {
+    pub fn from_setting(v: Option<&str>) -> Self {
+        match v {
+            Some("light") => Colors::Light,
+            Some("dark") => Colors::Dark,
+            Some("force_dark") => Colors::ForceDark,
+            _ => Colors::Follow,
+        }
+    }
+}
+
+/// How the session starts: the pane's size and whether the user's Remote theme is dark.
+pub struct WebStart {
+    pub width: u32,
+    pub height: u32,
+    pub dark: bool,
 }
 
 // ---------------------------------------------------------------- the browser host
@@ -391,13 +423,33 @@ impl Page {
         self.fire("Page.stopScreencast", json!({}));
     }
 
+    /// Tell the page whether the user prefers dark (pages with a dark mode follow it), and
+    /// switch the browser's own darkening on for "force dark".
+    fn set_colors(&self, colors: Colors, remote_dark: bool) {
+        let dark = match colors {
+            Colors::Follow => remote_dark,
+            Colors::Light => false,
+            Colors::Dark | Colors::ForceDark => true,
+        };
+        self.fire(
+            "Emulation.setEmulatedMedia",
+            json!({ "features": [{ "name": "prefers-color-scheme", "value": if dark { "dark" } else { "light" } }] }),
+        );
+        if colors == Colors::ForceDark {
+            self.fire("Emulation.setAutoDarkModeOverride", json!({ "enabled": true }));
+        } else {
+            // No value clears the override.
+            self.fire("Emulation.setAutoDarkModeOverride", json!({}));
+        }
+    }
+
     fn set_size(&self, w: u32, h: u32) {
         self.fire("Emulation.setDeviceMetricsOverride", json!({ "width": w, "height": h, "deviceScaleFactor": 1, "mobile": false }));
     }
 }
 
 /// Open a private browser window, set it up, and start loading the page.
-async fn open_page(cdp: Arc<Cdp>, p: &WebParams, w: u32, h: u32) -> Result<Page, String> {
+async fn open_page(cdp: Arc<Cdp>, p: &WebParams, w: u32, h: u32, remote_dark: bool) -> Result<Page, String> {
     let ctx = cdp.call(None, "Target.createBrowserContext", json!({ "disposeOnDetach": true })).await?;
     let context = ctx.get("browserContextId").and_then(Value::as_str).ok_or("The browser did not open a private window")?.to_string();
     cdp.fire(None, "Browser.setDownloadBehavior", json!({ "behavior": "deny", "browserContextId": context }));
@@ -415,6 +467,8 @@ async fn open_page(cdp: Arc<Cdp>, p: &WebParams, w: u32, h: u32) -> Result<Page,
     page.call("Runtime.addBinding", json!({ "name": "remoteSelect" })).await?;
     page.call("Page.addScriptToEvaluateOnNewDocument", json!({ "source": SELECT_HOOK })).await?;
     page.set_size(w, h);
+    // Before the page loads, so it does not flash light first.
+    page.set_colors(p.colors, remote_dark);
     // Headless browsers have no focused window: without this, text fields show no cursor.
     page.fire("Emulation.setFocusEmulationEnabled", json!({ "enabled": true }));
     if p.ignore_cert {
@@ -427,8 +481,7 @@ async fn open_page(cdp: Arc<Cdp>, p: &WebParams, w: u32, h: u32) -> Result<Page,
     Ok(page)
 }
 
-/// `size`: the pane's size when the session starts.
-pub async fn handle_web_session(socket: WebSocket, p: WebParams, size: (u32, u32)) {
+pub async fn handle_web_session(socket: WebSocket, p: WebParams, start: WebStart) {
     let (mut sink, mut stream) = socket.split();
     let site = site_label(&p.url);
 
@@ -448,8 +501,8 @@ pub async fn handle_web_session(socket: WebSocket, p: WebParams, size: (u32, u32
             return;
         }
     };
-    let (mut w, mut h) = (size.0.clamp(MIN_W, MAX_W), size.1.clamp(MIN_H, MAX_H));
-    let page = match open_page(cdp.clone(), &p, w, h).await {
+    let (mut w, mut h) = (start.width.clamp(MIN_W, MAX_W), start.height.clamp(MIN_H, MAX_H));
+    let page = match open_page(cdp.clone(), &p, w, h, start.dark).await {
         Ok(page) => page,
         Err(e) => {
             warn!("Web app {}: {}", site, e);
@@ -655,6 +708,10 @@ pub async fn handle_web_session(socket: WebSocket, p: WebParams, size: (u32, u32
                                      s.dispatchEvent(new Event('change', {{ bubbles: true }})); }})()"
                                 );
                                 page.fire("Runtime.evaluate", json!({ "expression": expr, "contextId": ctx }));
+                            }
+                            // The user switched Remote's theme: "Follow Remote" follows along.
+                            "web_theme" if p.colors == Colors::Follow => {
+                                page.set_colors(p.colors, v.get("dark").and_then(Value::as_bool).unwrap_or(false));
                             }
                             "web_nav" => navigate(&page, &p.url, v.get("action").and_then(Value::as_str).unwrap_or("")).await,
                             _ => {}

@@ -2936,6 +2936,8 @@ pub struct WsQuery {
     pub height: Option<u16>,
     /// Keyboard layout chosen in the browser for this session (overrides the connection's).
     pub kbd: Option<String>,
+    /// Web apps (#44): 1 when the user's Remote theme is dark.
+    pub dark: Option<u8>,
 }
 
 pub async fn ws_tunnel_handler(
@@ -3211,8 +3213,12 @@ pub async fn ws_tunnel_handler(
                 handle_telnet_session(socket, params, cols, rows).await;
             }
             "web" => {
-                let size = (query.width.unwrap_or(1280) as u32, query.height.unwrap_or(720) as u32);
-                webapps::run_session(socket, &state_web, web_conn, &conn_perms, must_record, size).await;
+                let start = crate::protocols::web::WebStart {
+                    width: query.width.unwrap_or(1280) as u32,
+                    height: query.height.unwrap_or(720) as u32,
+                    dark: query.dark == Some(1),
+                };
+                webapps::run_session(socket, &state_web, web_conn, &conn_perms, must_record, start).await;
             }
             "vnc" => {
                 let params = VncConnectionParams {

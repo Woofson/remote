@@ -980,8 +980,8 @@ fn view_only_allows(m: &Message) -> bool {
     matches!(
         v.get("type").and_then(|x| x.as_str()).unwrap_or(""),
         // Size and redraw; staying connected; the SSH login prompt; a minimised app window
-        // shown again; scrolling, Back/Forward and page dialogs in a web app.
-        "resize" | "refresh" | "visibility" | "ping" | "auth" | "auth_cancel" | "app_restore" | "wheel" | "web_nav" | "web_dialog_reply"
+        // shown again; scrolling, Back/Forward, page dialogs and light/dark in a web app.
+        "resize" | "refresh" | "visibility" | "ping" | "auth" | "auth_cancel" | "app_restore" | "wheel" | "web_nav" | "web_dialog_reply" | "web_theme"
     )
 }
 

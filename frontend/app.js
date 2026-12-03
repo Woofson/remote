@@ -2302,6 +2302,7 @@ async function handleSaveConnection(e) {
   if (webUrl) {
     connSettings.web_url = webUrl.href;
     connSettings.web_cert = document.getElementById('conn-web-cert').value || null;
+    connSettings.web_colors = document.getElementById('conn-web-colors').value || 'follow';
   }
 
   const isPoolForm = document.getElementById('conn-protocol').value === 'pool';
@@ -2551,7 +2552,7 @@ function connectToTarget(connectionId, opts = {}) {
   wsBase.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = conn.shareToken
     ? `${new URL(`ws/share/${encodeURIComponent(conn.shareToken)}`, wsBase.href.replace(/ws\/tunnel\/$/, '')).href}?token=${encodeURIComponent(state.jwtToken)}`
-    : `${wsBase.href}${conn.id}?token=${encodeURIComponent(state.jwtToken)}&width=${initW}&height=${initH}&cols=${cols}&rows=${rows}${conn.protocol === 'rdp' ? `&kbd=${encodeURIComponent(effectivePaneKbdLayout(paneIndex))}` : ''}`;
+    : `${wsBase.href}${conn.id}?token=${encodeURIComponent(state.jwtToken)}&width=${initW}&height=${initH}&cols=${cols}&rows=${rows}${conn.protocol === 'rdp' ? `&kbd=${encodeURIComponent(effectivePaneKbdLayout(paneIndex))}` : ''}${conn.protocol === 'web' ? `&dark=${remoteIsDark() ? 1 : 0}` : ''}`;
 
   const ws = new WebSocket(wsUrl);
   ws.binaryType = 'arraybuffer';
@@ -6604,6 +6605,12 @@ function applyThemeDef(def) {
   if (def.radius) r.setProperty('--radius-md', def.radius);
   document.documentElement.dataset.theme = def.id;
   document.documentElement.classList.toggle('theme-light', light);
+  // Web apps set to "Follow Remote" switch along (#44).
+  Object.values(state.paneTabs || {}).flat().forEach((p) => {
+    if (p && p.conn && p.conn.protocol === 'web' && p.socket && p.socket.readyState === WebSocket.OPEN) {
+      p.socket.send(JSON.stringify({ type: 'web_theme', dark: !light }));
+    }
+  });
   try { localStorage.setItem(THEME_CACHE_KEY, JSON.stringify(def)); } catch (e) {}
 
   const termTheme = terminalThemeFor(def);
@@ -10460,6 +10467,11 @@ async function sendTestEmail() {
 // A web page on the LAN, opened by the browser host and shown in a pane as a picture.
 state.webAppsOn = false;
 
+/** Whether Remote's own theme is dark (web apps set to "Follow Remote" match it). */
+function remoteIsDark() {
+  return !document.documentElement.classList.contains('theme-light');
+}
+
 /** The saved web address of a web connection. */
 function webUrlOf(c) {
   try { return JSON.parse(c.settings_json || '{}').web_url || ''; } catch (e) { return ''; }
@@ -10480,6 +10492,7 @@ function webUrlFromForm() {
 function fillWebFields(settings) {
   document.getElementById('conn-web-url').value = settings.web_url || '';
   document.getElementById('conn-web-cert').value = settings.web_cert || '';
+  document.getElementById('conn-web-colors').value = ['light', 'dark', 'force_dark'].includes(settings.web_colors) ? settings.web_colors : 'follow';
   setWebCertNote(settings.web_cert ? `Trusted certificate ${shortFingerprint(settings.web_cert)}` : '');
 }
 
