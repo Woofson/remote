@@ -74,7 +74,7 @@ if [ -n "${existing// /}" ]; then
     id="$(ask "Which container ID?" "$first")"
     pct status "$id" | grep -q running || run pct start "$id"
     step "Updating Remote in container $id"
-    run pct exec "$id" -- bash -c "command -v remote-update >/dev/null && remote-update || (curl -fsSL $INSTALL_URL | bash -s -- --yes)"
+    run pct exec "$id" -- env LANG=C.UTF-8 LC_ALL=C.UTF-8 bash -c "command -v remote-update >/dev/null && remote-update || (curl -fsSL $INSTALL_URL | bash -s -- --yes)"
     exit 0
   fi
   echo
@@ -139,9 +139,11 @@ echo
 
 step "Finding the Debian template"
 run pveam update >/dev/null 2>&1 || true
-TEMPLATE="$(pveam available --section system 2>/dev/null | awk '{print $2}' | grep -E '^debian-1[3-9]-standard' | sort -V | tail -n1 || true)"
-[ -n "$TEMPLATE" ] || TEMPLATE="$(pveam available --section system 2>/dev/null | awk '{print $2}' | grep -E '^debian-12-standard' | sort -V | tail -n1 || true)"
-[ -n "$TEMPLATE" ] || die "No Debian template found (pveam available --section system)."
+# Only templates for this host's processor (Proxmox also lists arm64 ones).
+ARCH="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
+TEMPLATE="$(pveam available --section system 2>/dev/null | awk '{print $2}' | grep -E "^debian-1[3-9]-standard_.*_${ARCH}\." | sort -V | tail -n1 || true)"
+[ -n "$TEMPLATE" ] || TEMPLATE="$(pveam available --section system 2>/dev/null | awk '{print $2}' | grep -E "^debian-12-standard_.*_${ARCH}\." | sort -V | tail -n1 || true)"
+[ -n "$TEMPLATE" ] || die "No Debian template for $ARCH found (pveam available --section system)."
 if ! pveam list "$TSTORAGE" 2>/dev/null | grep -q "$TEMPLATE"; then
   note "Downloading $TEMPLATE"
   run pveam download "$TSTORAGE" "$TEMPLATE" >/dev/null
@@ -156,7 +158,7 @@ run pct create "$CTID" "$TSTORAGE:vztmpl/$TEMPLATE" \
   --rootfs "$STORAGE:$DISK" --net0 "$NET" \
   --unprivileged 1 --features nesting=1 --onboot 1 --ostype debian \
   --tags "$TAG" --description "Remote: web gateway for remote access. Update: pct exec $CTID -- remote-update" >/dev/null
-run pct start "$CTID"
+run pct start "$CTID" || die "Container $CTID was created but does not start. See: pct start $CTID --debug, or journalctl. Remove it with: pct destroy $CTID"
 ok "Started"
 
 step "Waiting for the network"
@@ -172,9 +174,9 @@ ok "Online"
 # ---------------------------------------------------------------- Remote
 
 step "Installing Remote in the container"
-run pct exec "$CTID" -- bash -c "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates >/dev/null"
+run pct exec "$CTID" -- env LANG=C.UTF-8 LC_ALL=C.UTF-8 bash -c "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates >/dev/null"
 if [ "$WEB" = yes ]; then flag="--web-apps"; else flag="--no-web-apps"; fi
-run pct exec "$CTID" -- bash -c "curl -fsSL $INSTALL_URL | bash -s -- --yes $flag"
+run pct exec "$CTID" -- env LANG=C.UTF-8 LC_ALL=C.UTF-8 bash -c "curl -fsSL $INSTALL_URL | bash -s -- --yes $flag"
 
 if [ "$DRY_RUN" = 1 ]; then echo; echo "Dry run: nothing was changed."; exit 0; fi
 
