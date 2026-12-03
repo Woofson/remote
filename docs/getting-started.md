@@ -15,7 +15,7 @@ docker run -d --name remote --restart unless-stopped \
   -v ./remote:/remote ghcr.io/woofson/remote:latest
 ```
 
-Or download [`docker-compose.yml`](../docker-compose.yml) and run `docker compose up -d`.
+Or download [`docker-compose.yml`](../docker-compose.yml) and run `docker compose up -d`. The [Docker guide](docker.md) explains the Compose file, backups, updates and logs.
 
 Everything Remote keeps ends up in the `./remote` folder: `config.toml`, the database, the secret key, files and recordings. Back up that one folder.
 
@@ -143,6 +143,11 @@ Only admins can export and import. Both are written to the activity log.
 - **Source**: `git pull`, `cargo build --release`, restart.
 
 The database is updated automatically at start. Read the "Upgrading" notes in [CHANGELOG.md](../CHANGELOG.md) for anything to do by hand. Reload open browser tabs once after an update.
+
+## Next steps
+
+- [Running Remote well](best-practices.md): a checklist for security, backups and updates.
+- [Using Remote](using-remote.md): everyday use, to share with the people you add.
 
 ## Something not working?
 

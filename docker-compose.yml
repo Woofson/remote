@@ -1,12 +1,20 @@
+# Remote with Docker Compose. Every line is explained in docs/docker.md (also under Help in
+# Remote): backups, updates, logs, reverse proxy and troubleshooting.
+#
+#   docker compose up -d            start (the first admin password is in: docker compose logs remote)
+#   docker compose pull && docker compose up -d     update
 services:
   remote:
+    # :latest follows every release; pin a version (e.g. :0.33.0, or :0.33 for its fixes) to
+    # update only when you choose.
     image: ghcr.io/woofson/remote:latest
     container_name: remote
     restart: unless-stopped
     ports:
+      # Behind a reverse proxy on this host, publish to the host only: "127.0.0.1:8088:8088"
       - "8088:8088"
     environment:
-      - TZ=UTC
+      - TZ=UTC                    # your time zone, e.g. Europe/Oslo (logs, recordings)
       - PUID=1000                 # owner of ./remote on the host (run `id`)
       - PGID=1000
     volumes:
@@ -24,6 +32,8 @@ services:
       start_period: 10s
     security_opt:
       - no-new-privileges:true
+    # Optional cap (Remote itself uses tens of MB idle, more per open desktop):
+    # mem_limit: "1g"
 
   # Web apps (optional, see docs/web-apps.md): a headless browser that opens web pages on
   # your network for Remote. Uncomment, run `docker compose up -d`, then set the browser host

@@ -1,4 +1,6 @@
 # Remote example configuration
+# The guides (docs/, also under Help in Remote) explain these settings in context:
+# https.md, reverse-proxy.md, docker.md and best-practices.md.
 # Copy to config.toml and adjust. config.toml is ignored by git; never commit it.
 # Without a config.toml, Remote creates one with defaults on first start.
 

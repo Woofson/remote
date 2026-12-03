@@ -1333,20 +1333,13 @@ function setPaneLayout(layout, opts = {}) {
 }
 
 // ================= Help, About & Profile Modals =================
+/** Help (the profile menu item): opens the Help center (#48). */
 function openHelpModal() {
-  const menu = document.getElementById('profile-dropdown-menu');
-  if (menu) { menu.classList.remove('active'); menu.style.display = 'none'; }
-  const originTag = document.getElementById('help-origin-tag');
-  if (originTag) {
-    originTag.textContent = window.location.origin;
-  }
-  const m = document.getElementById('help-modal');
-  if (m) { m.classList.add('active'); m.style.display = 'flex'; }
+  openHelpCenter();
 }
 
 function closeHelpModal() {
-  const m = document.getElementById('help-modal');
-  if (m) { m.classList.remove('active'); m.style.display = 'none'; }
+  closeHelpCenter();
 }
 
 function copyCurrentOriginToClipboard() {
@@ -6321,6 +6314,7 @@ const panelLoaders = {
 };
 
 function setupPanels() {
+  setupHelpCenter();
   for (const id of ['admin-panel', 'settings-panel']) {
     const overlay = document.getElementById(id);
     if (!overlay) continue;
@@ -10464,6 +10458,472 @@ async function sendTestEmail() {
 }
 
 
+// ================= Help center (#48) =================
+// The guides in docs/ are built into Remote and shown here, with search over all of them,
+// keyboard shortcuts, browser setup and support details. Links in the guides to other
+// guides stay inside the Help center.
+
+const help = { guides: null, docs: {}, current: null, searchTimer: null };
+
+/** Which guide (and section) the "?" on an Admin page opens. */
+const ADMIN_HELP = {
+  users: ['best-practices', 'accounts-and-roles'],
+  connections: ['getting-started', '3-add-your-first-connection'],
+  activity: ['best-practices', 'keeping-an-eye-on-it'],
+  recordings: ['best-practices', 'connections'],
+  security: ['best-practices', 'signing-in'],
+  directory: ['best-practices', 'accounts-and-roles'],
+  vms: ['virtual-machines', ''],
+  webapps: ['web-apps', ''],
+  email: ['best-practices', 'checklist'],
+  branding: ['getting-started', '7-optional-extras'],
+  server: ['best-practices', 'backups'],
+};
+
+const HELP_ICON_Q = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
+
+async function loadHelpGuides() {
+  if (help.guides) return help.guides;
+  try {
+    const res = await apiFetch('api/help');
+    help.guides = res.ok ? (await res.json()).guides || [] : [];
+  } catch (e) {
+    help.guides = [];
+  }
+  return help.guides;
+}
+
+async function loadHelpDoc(slug) {
+  if (help.docs[slug] != null) return help.docs[slug];
+  const res = await apiFetch(`api/help/${encodeURIComponent(slug)}`);
+  if (!res.ok) throw new Error(await readError(res, 'This guide could not be loaded'));
+  help.docs[slug] = await res.text();
+  return help.docs[slug];
+}
+
+function helpTitle(slug) {
+  const g = (help.guides || []).find((x) => x.slug === slug);
+  return g ? g.title : slug;
+}
+
+/** Open the Help center, on a page or a guide (and a section of it). */
+async function openHelpCenter(page = 'start') {
+  const menu = document.getElementById('profile-dropdown-menu');
+  if (menu) { menu.classList.remove('active'); menu.style.display = 'none'; }
+  const overlay = document.getElementById('help-panel');
+  if (!overlay) return;
+  const wasOpen = overlay.style.display === 'flex';
+  overlay.style.display = 'flex';
+  if (!wasOpen) document.getElementById('help-panel-box').style.transform = '';
+  await loadHelpGuides();
+  renderHelpNav();
+  if (help.guides.some((g) => g.slug === page)) return openHelp(page);
+  showHelpPage(page);
+}
+
+function closeHelpCenter() {
+  const overlay = document.getElementById('help-panel');
+  if (overlay) overlay.style.display = 'none';
+}
+
+/** Open a guide inside the Help center, optionally at a section ("anchor"). */
+async function openHelp(slug, anchor = '') {
+  const overlay = document.getElementById('help-panel');
+  if (overlay.style.display !== 'flex') {
+    overlay.style.display = 'flex';
+    document.getElementById('help-panel-box').style.transform = '';
+  }
+  await loadHelpGuides();
+  renderHelpNav();
+  showHelpPage('guide', slug);
+  const box = document.getElementById('help-doc');
+  box.innerHTML = '<p class="pw-hint">Loading…</p>';
+  try {
+    const md = await loadHelpDoc(slug);
+    box.innerHTML = mdToHtml(md);
+  } catch (e) {
+    box.innerHTML = `<p class="pw-error">${escapeHtml(e.message)}</p>`;
+    return;
+  }
+  help.current = slug;
+  const content = document.getElementById('help-panel-content');
+  const target = anchor ? box.querySelector(`[id="${CSS.escape(anchor)}"]`) : null;
+  if (target) {
+    target.scrollIntoView({ block: 'start' });
+    target.classList.add('help-flash');
+    setTimeout(() => target.classList.remove('help-flash'), 1600);
+  } else {
+    content.scrollTop = 0;
+  }
+}
+
+function showHelpPage(page, guide = null) {
+  const overlay = document.getElementById('help-panel');
+  overlay.querySelectorAll('.panel-page').forEach((p) => p.classList.toggle('active', p.dataset.page === page));
+  overlay.querySelectorAll('.panel-nav-btn').forEach((b) => {
+    b.classList.toggle('active', guide ? b.dataset.helpGuide === guide : b.dataset.helpPage === page);
+  });
+  if (page !== 'search') document.getElementById('help-panel-search').value = '';
+  if (page === 'start') renderHelpStart();
+  if (page === 'shortcuts') renderHelpShortcuts();
+  if (page === 'support') renderHelpSupport();
+  if (page === 'browser') {
+    const tag = document.getElementById('help-origin-tag');
+    if (tag) tag.textContent = window.location.origin;
+  }
+  if (page !== 'guide') document.getElementById('help-panel-content').scrollTop = 0;
+}
+
+function renderHelpNav() {
+  const nav = document.getElementById('help-panel-nav');
+  const guides = help.guides || [];
+  const btn = (attrs, label) => `<button type="button" class="panel-nav-btn" ${attrs}>${escapeHtml(label)}</button>`;
+  const userGuides = guides.filter((g) => !g.admin);
+  const adminGuides = guides.filter((g) => g.admin);
+  nav.innerHTML = [
+    btn('data-help-page="start"', 'Getting started'),
+    ...userGuides.map((g) => btn(`data-help-guide="${escapeHtml(g.slug)}"`, g.title)),
+    btn('data-help-page="shortcuts"', 'Keyboard shortcuts'),
+    btn('data-help-page="browser"', 'Browser setup'),
+    adminGuides.length ? '<div class="help-nav-title">For administrators</div>' : '',
+    ...adminGuides.map((g) => btn(`data-help-guide="${escapeHtml(g.slug)}"`, g.title)),
+    '<div class="help-nav-sep"></div>',
+    btn('data-help-page="support"', 'Support'),
+  ].join('');
+  const active = document.querySelector('#help-panel .panel-page.active');
+  const page = active ? active.dataset.page : 'start';
+  nav.querySelectorAll('.panel-nav-btn').forEach((b) => b.classList.toggle('active', page === 'guide' ? b.dataset.helpGuide === help.current : b.dataset.helpPage === page));
+}
+
+function renderHelpStart() {
+  const guides = help.guides || [];
+  const card = (action, title, text) => `<button type="button" class="help-card" ${action}><b>${escapeHtml(title)}</b><span>${escapeHtml(text)}</span></button>`;
+  const has = (slug) => guides.some((g) => g.slug === slug);
+  const cards = [
+    has('using-remote') ? card('data-help-guide="using-remote"', 'Using Remote', 'Home, sessions, panes, tabs, clipboard, files, phones and tablets.') : '',
+    has('troubleshooting') ? card('data-help-guide="troubleshooting"', 'Troubleshooting', 'Common problems and what to do about them.') : '',
+    card('data-help-page="shortcuts"', 'Keyboard shortcuts', 'Layouts, full screen, clipboard and more.'),
+    card('data-help-page="support"', 'Support', 'Version, details for a bug report, where to ask.'),
+    has('getting-started') ? card('data-help-guide="getting-started"', 'Setting up Remote', 'Install, first connection, https, adding people.') : '',
+    has('docker') ? card('data-help-guide="docker"', 'Docker', 'Compose, backups, updates, logs and troubleshooting.') : '',
+    has('best-practices') ? card('data-help-guide="best-practices"', 'Running Remote well', 'Security, backups, updates, monitoring and sizing.') : '',
+  ];
+  document.getElementById('help-start-cards').innerHTML = cards.join('');
+}
+
+function renderHelpShortcuts() {
+  const box = document.getElementById('help-shortcuts');
+  const table = document.querySelector('#settings-panel section[data-page="shortcuts"] table');
+  box.innerHTML = '';
+  if (table) box.appendChild(table.cloneNode(true));
+  box.insertAdjacentHTML('beforeend', `<table class="data-table shortcuts-table help-more-keys"><tbody>
+    <tr><td><kbd>Alt</kbd> + <kbd>T</kbd></td><td>Show or hide the toolbar in full window or full screen</td></tr>
+    <tr><td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd></td><td>Clipboard drawer</td></tr>
+    <tr><td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>+</kbd> / <kbd>−</kbd> / <kbd>0</kbd></td><td>Terminal text size</td></tr>
+    <tr><td>Typing in the connections list or on Home</td><td>Search; <kbd>Enter</kbd> opens the best match</td></tr>
+  </tbody></table>`);
+}
+
+/** Details someone can paste into a bug report or a message to their administrator. */
+async function helpSupportDetails() {
+  let v = {};
+  try { v = await (await fetch('api/version')).json(); } catch (e) {}
+  const touch = isTouchDevice();
+  return [
+    `Remote ${v.version || '?'} (build ${v.build_number || '?'}, commit ${v.build_commit || '?'})`,
+    `Browser: ${navigator.userAgent}`,
+    `Screen: ${screen.width}x${screen.height} @${window.devicePixelRatio || 1}x, window ${window.innerWidth}x${window.innerHeight}${touch ? ', touch screen' : ''}`,
+    `Address: ${location.protocol === 'https:' ? 'https' : 'http'}${location.pathname !== '/' ? ', under a sub-path' : ''}`,
+    `Theme: ${remoteIsDark() ? 'dark' : 'light'}; language ${navigator.language}; time zone ${Intl.DateTimeFormat().resolvedOptions().timeZone || '?'}`,
+    `Role: ${(state.currentUser && state.currentUser.role) || '?'}`,
+  ].join('\n');
+}
+
+async function renderHelpSupport() {
+  const box = document.getElementById('help-support');
+  const details = await helpSupportDetails();
+  box.innerHTML = `
+    <p class="pw-hint" style="margin-top:0;">Something not working? Look in <a href="#" data-help-guide="troubleshooting">Troubleshooting</a> first. To ask for help, include the details below: they say which version and browser you use, and nothing else.</p>
+    <pre class="help-details" id="help-support-details">${escapeHtml(details)}</pre>
+    <div class="help-support-actions">
+      <button type="button" class="btn btn-accent btn-sm" id="help-copy-details">Copy details</button>
+    </div>
+    <div class="settings-section-title">Where to ask</div>
+    <ul class="help-links">
+      <li><b>Your administrator</b>: for access, passwords and connections on this server.</li>
+      <li><a href="https://github.com/Woofson/remote/issues" target="_blank" rel="noopener">Report a problem or suggest an idea</a> on GitHub (public).</li>
+      <li><a href="mailto:labs@boop.no">labs@boop.no</a>: contact the maker of Remote.</li>
+      <li><a href="https://github.com/Woofson/remote/blob/main/CHANGELOG.md" target="_blank" rel="noopener">What changed in each version</a> (changelog).</li>
+      <li><a href="https://ko-fi.com/J7P327BXTR" target="_blank" rel="noopener">Support Remote on Ko-fi</a>: Remote stays free and open source.</li>
+    </ul>`;
+  box.querySelector('#help-copy-details').addEventListener('click', () => copyTextToClipboard(details));
+}
+
+// ---- Search over all guides and the built-in pages ----
+
+/** Sections of every guide this person can read: { slug, title, heading, anchor, text }. */
+async function helpSections() {
+  const guides = await loadHelpGuides();
+  await Promise.all(guides.map((g) => loadHelpDoc(g.slug).catch(() => '')));
+  const out = [];
+  for (const g of guides) {
+    const md = help.docs[g.slug] || '';
+    let heading = g.title;
+    let anchor = '';
+    let buf = [];
+    const flush = () => {
+      const text = mdPlain(buf.join('\n'));
+      if (text.trim() || anchor) out.push({ slug: g.slug, title: g.title, heading, anchor, text });
+      buf = [];
+    };
+    let inCode = false;
+    for (const line of md.split('\n')) {
+      if (/^\s*```/.test(line)) inCode = !inCode;
+      const h = !inCode && /^(#{1,4})\s+(.*)$/.exec(line);
+      if (h) {
+        flush();
+        heading = mdPlain(h[2]);
+        anchor = h[1].length === 1 ? '' : helpSlug(h[2]);
+      } else {
+        buf.push(line);
+      }
+    }
+    flush();
+  }
+  // The built-in pages can be found too.
+  for (const [page, title] of [['shortcuts', 'Keyboard shortcuts'], ['browser', 'Browser setup']]) {
+    if (page === 'shortcuts') renderHelpShortcuts();
+    const el = document.querySelector(`#help-panel section[data-page="${page}"]`);
+    if (el) out.push({ page, title, heading: title, anchor: '', text: el.innerText || '' });
+  }
+  return out;
+}
+
+async function runHelpSearch(q) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return showHelpPage('start');
+  showHelpPage('search');
+  document.getElementById('help-panel-search').value = q;
+  const box = document.getElementById('help-search-results');
+  const sections = await helpSections();
+  const hits = sections
+    .map((s) => {
+      const head = s.heading.toLowerCase();
+      const body = s.text.toLowerCase();
+      if (!words.every((w) => head.includes(w) || body.includes(w) || s.title.toLowerCase().includes(w))) return null;
+      const score = words.reduce((n, w) => n + (head.includes(w) ? 5 : 0) + (body.split(w).length - 1), 0);
+      return { s, score };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 30);
+  if (!hits.length) {
+    box.innerHTML = `<p class="pw-hint">Nothing found for "${escapeHtml(q)}". Try other words, or look in <a href="#" data-help-guide="troubleshooting">Troubleshooting</a>.</p>`;
+    return;
+  }
+  const mark = (text) => {
+    let out = escapeHtml(text);
+    for (const w of words) out = out.replace(new RegExp(`(${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi'), '<mark>$1</mark>');
+    return out;
+  };
+  box.innerHTML = hits.map(({ s }) => {
+    const body = s.text.replace(/\s+/g, ' ').trim();
+    const at = Math.max(0, words.map((w) => body.toLowerCase().indexOf(w)).filter((i) => i >= 0).sort((a, b) => a - b)[0] || 0);
+    const from = Math.max(0, at - 60);
+    const snippet = (from > 0 ? '…' : '') + body.slice(from, from + 200) + (body.length > from + 200 ? '…' : '');
+    const attrs = s.page ? `data-help-page="${s.page}"` : `data-help-guide="${escapeHtml(s.slug)}" data-help-anchor="${escapeHtml(s.anchor)}"`;
+    return `<button type="button" class="help-hit" ${attrs}>
+      <span class="help-hit-where">${escapeHtml(s.title)}${s.heading !== s.title ? ` › ${mark(s.heading)}` : ''}</span>
+      <span class="help-hit-text">${mark(snippet)}</span>
+    </button>`;
+  }).join('');
+}
+
+// ---- Markdown, as the guides use it ----
+
+/** GitHub-style section ids, so links like guide.md#section work the same here. */
+function helpSlug(text) {
+  return mdPlain(text).toLowerCase().trim().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s/g, '-');
+}
+
+/** Text without Markdown marks (for search and section ids). */
+function mdPlain(md) {
+  return md
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*([-*+]|\d+\.)\s+(\[[ x]\]\s+)?/gm, '')
+    .replace(/[`*_>#|]/g, '')
+    .replace(/^\s*[-:]{3,}\s*$/gm, '');
+}
+
+function mdInline(text) {
+  const codes = [];
+  let t = escapeHtml(text).replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+  t = t.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, '$1');
+  t = t.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, href) => mdLink(label, href.replace(/&amp;/g, '&')));
+  t = t.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  t = t.replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
+  t = t.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[Number(i)]}</code>`);
+  return t;
+}
+
+/** Links between guides stay in the Help center; files of the project open on GitHub. */
+function mdLink(label, href) {
+  const guide = /^(?:\.\/|docs\/)?([\w-]+)\.md(?:#([\w-]+))?$/.exec(href);
+  if (guide && (help.guides || []).some((g) => g.slug === guide[1])) {
+    return `<a href="#" data-help-guide="${escapeHtml(guide[1])}" data-help-anchor="${escapeHtml(guide[2] || '')}">${label}</a>`;
+  }
+  if (href.startsWith('#')) return `<a href="#" data-help-guide="${escapeHtml(help.current || '')}" data-help-anchor="${escapeHtml(href.slice(1))}">${label}</a>`;
+  let url = href;
+  if (!/^(https?:|mailto:)/.test(href)) {
+    const path = href.replace(/^(\.\.\/)+/, '').replace(/^\.\//, '');
+    url = `https://github.com/Woofson/remote/blob/main/${href.startsWith('../') ? '' : 'docs/'}${path}`;
+  }
+  return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener">${label}</a>`;
+}
+
+function mdToHtml(md) {
+  return mdBlocks(md.replace(/\r/g, '').split('\n'));
+}
+
+function mdBlocks(lines) {
+  const out = [];
+  const indentOf = (l) => l.match(/^ */)[0].length;
+  const listRe = /^( *)([-*+]|\d+\.) +(.*)$/;
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    // Code block
+    const fence = /^( *)```/.exec(line);
+    if (fence) {
+      const pad = fence[1].length;
+      const code = [];
+      i++;
+      while (i < lines.length && !/^ *```/.test(lines[i])) { code.push(lines[i].slice(Math.min(pad, indentOf(lines[i])))); i++; }
+      i++;
+      out.push(`<pre><code>${escapeHtml(code.join('\n'))}</code></pre>`);
+      continue;
+    }
+    // Heading
+    const h = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (h) {
+      const level = Math.min(h[1].length + 1, 6);
+      out.push(`<h${level} id="${escapeHtml(helpSlug(h[2]))}">${mdInline(h[2])}</h${level}>`);
+      i++;
+      continue;
+    }
+    // Rule
+    if (/^ *(-{3,}|\*{3,})\s*$/.test(line)) { out.push('<hr>'); i++; continue; }
+    // Table
+    if (/^\s*\|/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1])) {
+      const cells = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+      const head = cells(line);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && /^\s*\|/.test(lines[i])) { rows.push(cells(lines[i])); i++; }
+      out.push(`<div class="help-table"><table><thead><tr>${head.map((c) => `<th>${mdInline(c)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${mdInline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+      continue;
+    }
+    // Quote (notes)
+    if (/^ *>/.test(line)) {
+      const q = [];
+      while (i < lines.length && /^ *>/.test(lines[i])) { q.push(lines[i].replace(/^ *> ?/, '')); i++; }
+      out.push(`<blockquote>${mdBlocks(q)}</blockquote>`);
+      continue;
+    }
+    // List: each item takes the lines indented under it (nested lists, code, more text)
+    const li = listRe.exec(line);
+    if (li) {
+      const base = li[1].length;
+      const ordered = /\d/.test(li[2]);
+      const items = [];
+      const start = ordered ? parseInt(li[2], 10) : 1;
+      while (i < lines.length) {
+        // Blank lines between items (after a code block, say) keep the list going.
+        if (!lines[i].trim()) {
+          let j = i;
+          while (j < lines.length && !lines[j].trim()) j++;
+          const nm = j < lines.length && listRe.exec(lines[j]);
+          if (nm && nm[1].length === base && /\d/.test(nm[2]) === ordered) { i = j; continue; }
+          break;
+        }
+        const m = listRe.exec(lines[i]);
+        if (!m || m[1].length !== base || /\d/.test(m[2]) !== ordered) break;
+        const inner = base + m[2].length + 1;
+        const body = [m[3]];
+        i++;
+        while (i < lines.length) {
+          const l = lines[i];
+          if (!l.trim()) {
+            const next = lines.slice(i + 1).find((x) => x.trim());
+            if (next !== undefined && indentOf(next) > base) { body.push(''); i++; continue; }
+            break;
+          }
+          if (indentOf(l) <= base) break;
+          body.push(l.slice(Math.min(inner, indentOf(l))));
+          i++;
+        }
+        items.push(body);
+      }
+      const tag = ordered ? 'ol' : 'ul';
+      out.push(`<${tag}${ordered && start !== 1 ? ` start="${start}"` : ''}>${items.map((body) => {
+        const check = /^\[( |x)\] /.exec(body[0]);
+        if (check) body[0] = body[0].slice(4);
+        let html = mdBlocks(body);
+        // A one-paragraph item has no paragraph around it.
+        const single = html.match(/^<p>([\s\S]*?)<\/p>/);
+        if (single && html.indexOf('<p>', 3) === -1) html = single[1] + html.slice(single[0].length);
+        return `<li${check ? ' class="help-check"' : ''}>${check ? `<span class="help-box">${check[1] === 'x' ? '✓' : ''}</span>` : ''}${html}</li>`;
+      }).join('')}</${tag}>`);
+      continue;
+    }
+    // Paragraph
+    const para = [];
+    while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|\s*```|\s*>|\s*\|)/.test(lines[i]) && !listRe.exec(lines[i])) { para.push(lines[i].trim()); i++; }
+    if (!para.length) { out.push(`<p>${mdInline(lines[i].trim())}</p>`); i++; continue; }
+    out.push(`<p>${mdInline(para.join(' '))}</p>`);
+  }
+  return out.join('\n');
+}
+
+function setupHelpCenter() {
+  const overlay = document.getElementById('help-panel');
+  if (!overlay) return;
+  makeDraggable(document.getElementById('help-panel-box'), document.getElementById('help-panel-header'));
+  // Navigation, cards, search hits and links inside guides.
+  overlay.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-help-guide]');
+    if (g) { e.preventDefault(); if (g.dataset.helpGuide) openHelp(g.dataset.helpGuide, g.dataset.helpAnchor || ''); return; }
+    const p = e.target.closest('[data-help-page]');
+    if (p) { e.preventDefault(); showHelpPage(p.dataset.helpPage); }
+  });
+  const search = document.getElementById('help-panel-search');
+  search.addEventListener('input', () => {
+    clearTimeout(help.searchTimer);
+    help.searchTimer = setTimeout(() => runHelpSearch(search.value), 180);
+  });
+  search.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); document.querySelector('#help-search-results .help-hit')?.click(); }
+  });
+  // "?" on every Admin page: opens the guide that explains it.
+  document.querySelectorAll('#admin-panel section.panel-page[data-page]').forEach((sec) => {
+    const target = ADMIN_HELP[sec.dataset.page];
+    const header = sec.querySelector('.panel-page-header');
+    if (!target || !header || header.querySelector('.help-q')) return;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'help-q';
+    b.title = 'Help for this page';
+    b.setAttribute('aria-label', 'Help for this page');
+    b.innerHTML = HELP_ICON_Q;
+    b.addEventListener('click', () => openHelp(target[0], target[1]));
+    header.querySelector('h3')?.after(b);
+  });
+}
+
+
 // ================= Getting started (#47) =================
 // A guided tour for people new to Remote (once, at their first sign-in; again from Help), and
 // for admins of a new installation a setup checklist on the Home page. Whether the tour was
@@ -10713,7 +11173,7 @@ function setupItems(st) {
   const s = st.status;
   return [
     { label: 'Choose your own admin password', done: !s.admin_must_change, go: () => openPersonalSettings('account') },
-    { label: 'Turn on https', done: location.protocol === 'https:', go: () => window.open('https://github.com/Woofson/remote/blob/main/docs/https.md', '_blank', 'noopener'), note: 'Guide' },
+    { label: 'Turn on https', done: location.protocol === 'https:', go: () => openHelp('https'), note: 'Guide' },
     { label: 'Two-factor sign-in for your account', done: !(s.local_users_without_2fa || []).includes(me.username), go: () => openPersonalSettings('security') },
     { label: 'Email for password resets and invitations', done: !!s.email_ready, go: () => openAdminPanel('email') },
     { label: 'Add your first connection', done: (state.connections || []).some((c) => c.protocol !== 'local_pty'), go: () => openAddConnectionModal() },
@@ -10978,7 +11438,7 @@ async function loadAdminWebApps() {
   if (!res.ok) return;
   const s = await res.json();
   body.innerHTML = `
-    <p class="pw-hint" style="margin:0 0 6px;">Web apps open web pages on your network (admin pages, dashboards) inside Remote, without opening their ports to the internet. A browser on a <b>browser host</b> opens the page, and Remote shows it in a pane like a remote desktop. Remote does not include the browser: run one next to Remote, see <a href="https://github.com/Woofson/remote/blob/main/docs/web-apps.md" target="_blank" rel="noopener">the web apps guide</a>.</p>
+    <p class="pw-hint" style="margin:0 0 6px;">Web apps open web pages on your network (admin pages, dashboards) inside Remote, without opening their ports to the internet. A browser on a <b>browser host</b> opens the page, and Remote shows it in a pane like a remote desktop. Remote does not include the browser: run one next to Remote, see <a href="#" onclick="event.preventDefault(); openHelp('web-apps')">the web apps guide</a>.</p>
     <div class="sec-row">
       <div class="sec-label">Web apps<div class="pw-hint">${s.enabled ? 'Switched on: the Web connection type is offered.' : 'Off: the Web connection type is hidden and web apps do not open.'}</div></div>
       <label class="pw-check"><input type="checkbox" id="webapps-enabled" ${s.enabled ? 'checked' : ''}/> <span>Allow web apps</span></label>
@@ -11711,7 +12171,7 @@ const ESC_LAYERS = {
   'connections-modal': { close: () => (state.connectionSearch ? clearDirText() : closeConnectionsModal()) },
   'admin-panel': { close: () => closeAdminPanel() },
   'settings-panel': { close: () => closePersonalSettings() },
-  'help-modal': { close: () => closeHelpModal() },
+  'help-panel': { close: () => closeHelpCenter() },
   'about-modal': { close: () => closeAboutModal() },
 };
 

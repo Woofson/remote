@@ -52,6 +52,7 @@ It is a single Rust program with the web interface built in and an embedded SQLi
 - HTTPS built in: a self-signed certificate Remote makes and renews itself, or your own certificate files; plain http is redirected ([guide](docs/https.md)). Off by default, for use behind a reverse proxy.
 - Wake-on-LAN: wake a sleeping machine before connecting, or with the Wake button in the connections list.
 - **Single apps**: a connection can open one Windows program instead of the whole desktop (RemoteApp), with no taskbar or wallpaper around it; apps get their own group on the Home page ([guide](docs/single-apps.md)).
+- **Help center**: every guide built in and searchable (Help in the profile menu), with troubleshooting, keyboard shortcuts, a **?** on each Admin page and support details for bug reports.
 - **Getting started**: a short guided tour for people new to Remote (once, at their first sign-in; again from Help), and for the admin of a new installation a setup list on the Home page that ticks itself off.
 - **Web apps**: web pages on your network, such as admin pages and dashboards, open in a pane like any session, so their ports stay closed to the internet. A headless browser running next to Remote opens the page in a private window per session and Remote shows it as a picture; only the connection's own site opens. Off until an admin switches it on ([guide](docs/web-apps.md)).
 - Virtual machines on Proxmox: see whether the machine behind a connection is running, start it automatically when someone connects, shut it down or pause it when nobody uses it (also in pools), and start, shut down, reboot or force stop it from the connections list (admins, and users they allow). Uses an API token with only the rights it needs ([guide](docs/virtual-machines.md)).
@@ -179,7 +180,7 @@ frontend/            Web interface (index.html, app.js, app.css), built into the
 
 ## Documentation
 
-[Getting started](docs/getting-started.md) · [HTTPS](docs/https.md) · [Reverse proxy](docs/reverse-proxy.md) · [Virtual machines](docs/virtual-machines.md) · [All guides](docs/README.md)
+[Getting started](docs/getting-started.md) · [Docker](docs/docker.md) · [Running Remote well](docs/best-practices.md) · [Using Remote](docs/using-remote.md) · [All guides](docs/README.md)
 
 ---
 

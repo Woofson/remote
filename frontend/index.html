@@ -167,7 +167,7 @@
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
               <span>Settings</span>
             </div>
-            <div class="dropdown-item" onclick="openHelpModal()">
+            <div class="dropdown-item" onclick="openHelpCenter()">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--woofson-accent, #f59e0b);"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
               <span>Help & Browser Setup</span>
             </div>
@@ -1781,26 +1781,46 @@
     
 
     <!-- Help & Browser Setup Guide Modal -->
-    <div class="modal-overlay" id="help-modal" style="display: none;">
-      <div class="modal-box" style="width: 680px; max-height: 88vh; display: flex; flex-direction: column;">
-        <div class="modal-header">
-          <div style="display: flex; align-items: center; gap: 8px;">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--woofson-accent, #f59e0b);"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
-            <span style="font-weight: 700; font-size: 14px;">Help & Browser Configuration Guide</span>
+    <!-- Help center (#48) -->
+    <div id="help-panel" class="modal-overlay panel-overlay" style="display:none;">
+      <div class="modal-box panel-box" id="help-panel-box" role="dialog" aria-modal="true" aria-label="Help">
+        <div class="panel-header" id="help-panel-header">
+          <div class="panel-title">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--woofson-accent);"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+            <span>Help</span>
           </div>
-          <button class="btn btn-icon" onclick="closeHelpModal()" title="Close"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+          <input type="search" class="panel-search" id="help-panel-search" placeholder="Search help…" autocomplete="off" spellcheck="false" aria-label="Search help" />
+          <button type="button" class="ui-dialog-close" title="Close" onclick="closeHelpCenter()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
         </div>
-        <div class="modal-body" style="padding: 18px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 16px;">
-
-          <!-- Getting started (#47) -->
-          <div class="help-tour-card">
-            <div>
-              <h4>New to Remote?</h4>
-              <p>A short tour of the Home page, panes, tabs and the session tools. About a minute; skip it any time.</p>
-            </div>
-            <button type="button" class="btn btn-accent btn-sm" onclick="closeHelpModal(); startTour()">Take the tour</button>
-          </div>
-
+        <div class="panel-layout">
+          <nav class="panel-nav" id="help-panel-nav"></nav>
+          <div class="panel-content" id="help-panel-content">
+            <section class="panel-page active" data-page="start">
+              <div class="panel-page-header"><h3>Getting started</h3></div>
+              <div class="help-tour-card">
+                <div>
+                  <h4>New to Remote?</h4>
+                  <p>A short tour of the Home page, panes, tabs and the session tools. About a minute; skip it any time.</p>
+                </div>
+                <button type="button" class="btn btn-accent btn-sm" onclick="closeHelpCenter(); startTour()">Take the tour</button>
+              </div>
+              <div class="help-cards" id="help-start-cards"></div>
+            </section>
+            <section class="panel-page" data-page="guide">
+              <div class="help-doc" id="help-doc"></div>
+            </section>
+            <section class="panel-page" data-page="search">
+              <div class="panel-page-header"><h3>Search</h3></div>
+              <div id="help-search-results"></div>
+            </section>
+            <section class="panel-page" data-page="shortcuts">
+              <div class="panel-page-header"><h3>Keyboard shortcuts</h3></div>
+              <div id="help-shortcuts"></div>
+            </section>
+            <section class="panel-page" data-page="browser">
+              <div class="panel-page-header"><h3>Browser setup</h3></div>
+              <p class="pw-hint" style="margin-top:0;">Browsers allow copying to the clipboard and the microphone only on pages opened over https. With https set up (see the HTTPS guide, or ask your administrator) nothing here is needed. Over plain http, each browser can be told to trust this address:</p>
+              <div class="help-browser">
           <!-- Section 1: HTTP Clipboard Access -->
           <div class="card" style="background: var(--woofson-bg-void, #121214); border: 1px solid var(--woofson-border, #3f3f46); border-radius: var(--radius-md, 6px); padding: 14px;">
             <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
@@ -1850,23 +1870,13 @@
             </ul>
           </div>
 
-          <!-- Section 3: Essential Shortcuts -->
-          <div class="card" style="background: var(--woofson-bg-void, #121214); border: 1px solid var(--woofson-border, #3f3f46); border-radius: var(--radius-md, 6px); padding: 14px;">
-            <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--woofson-accent, #f59e0b);"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.001M10 8h.001M14 8h.001M18 8h.001M8 12h.001M12 12h.001M16 12h.001M7 16h10"/></svg>
-              <h4 style="margin: 0; font-size: 13px; font-weight: 700; color: var(--woofson-text-main, #f4f4f5);">Keyboard & Navigation Shortcuts</h4>
-            </div>
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 11px;">
-              <div><kbd style="background: var(--woofson-border, #3f3f46); padding: 1px 5px; border-radius: 3px; font-family: var(--font-mono);">Ctrl+V</kbd> Paste into active RDP/VNC/Terminal</div>
-              <div><kbd style="background: var(--woofson-border, #3f3f46); padding: 1px 5px; border-radius: 3px; font-family: var(--font-mono);">Ctrl+D</kbd> Shell logout & clean disconnect</div>
-              <div><kbd style="background: var(--woofson-border, #3f3f46); padding: 1px 5px; border-radius: 3px; font-family: var(--font-mono);">Alt+1 / Alt+2 / Alt+4</kbd> Switch Viewport Layout</div>
-              <div><kbd style="background: var(--woofson-border, #3f3f46); padding: 1px 5px; border-radius: 3px; font-family: var(--font-mono);">Ctrl+Shift+V</kbd> Direct Terminal Paste</div>
-            </div>
+              </div>
+            </section>
+            <section class="panel-page" data-page="support">
+              <div class="panel-page-header"><h3>Support</h3></div>
+              <div id="help-support"></div>
+            </section>
           </div>
-
-        </div>
-        <div class="modal-footer" style="padding: 12px 20px;">
-          <button class="btn btn-accent" onclick="closeHelpModal()">Close</button>
         </div>
       </div>
     </div>

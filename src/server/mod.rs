@@ -36,6 +36,7 @@ use uuid::Uuid;
 mod branding;
 mod directory;
 mod email;
+mod help;
 mod launcher;
 pub mod pools;
 mod proxy;
@@ -211,6 +212,8 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/connections/:id/power", post(vms::api_vm_power))
         .route("/api/vm-states", get(vms::api_vm_states))
         .route("/api/sessions/active", get(api_active_sessions))
+        .route("/api/help", get(help::api_help_list))
+        .route("/api/help/:slug", get(help::api_help_guide))
         .route("/api/web-apps", get(webapps::api_web_apps_status))
         .route("/api/web-apps/cert", post(webapps::api_web_cert))
         .route("/api/admin/web-apps", get(webapps::api_get_web_apps).put(webapps::api_set_web_apps))

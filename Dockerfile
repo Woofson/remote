@@ -17,6 +17,7 @@ COPY src ./src
 COPY frontend ./frontend
 COPY assets ./assets
 COPY themes ./themes
+COPY docs ./docs
 
 # Link against Alpine's shared libraries (openssl, zlib) instead of a static build.
 ENV RUSTFLAGS="-C target-feature=-crt-static"
@@ -30,7 +31,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM alpine:3.23
 
 LABEL org.opencontainers.image.title="Remote" \
-      org.opencontainers.image.description="Lightweight web gateway for RDP, VNC, SSH, Telnet and local shells - By Woofson" \
+      org.opencontainers.image.description="Lightweight web gateway for RDP, VNC, SSH, Telnet, local shells and LAN web apps - By Woofson" \
       org.opencontainers.image.vendor="Woofsons Lab" \
       org.opencontainers.image.url="https://www.arf.ac" \
       org.opencontainers.image.source="https://github.com/woofson/remote" \
