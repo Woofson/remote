@@ -50,6 +50,7 @@ Day-to-day planning lives in [GitHub Issues](https://github.com/Woofson/remote/i
 - View only enforced by the server for every protocol ([#46](https://github.com/Woofson/remote/issues/46)).
 - Guided tour for new users and a setup checklist for admins ([#47](https://github.com/Woofson/remote/issues/47)).
 - Built-in Help center with search, troubleshooting, support details and Docker and best-practice guides ([#48](https://github.com/Woofson/remote/issues/48)).
+- One-command install: ready-made Linux program per release, install script for Debian/Ubuntu, Proxmox container helper ([#49](https://github.com/Woofson/remote/issues/49)).
 
 ---
 

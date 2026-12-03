@@ -6,6 +6,18 @@ All notable changes to Remote are documented here. The project follows [Semantic
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-03
+
+### Upgrading from 0.33.0
+- Nothing to do. Reload open browser tabs once (Ctrl+F5).
+
+### Added
+- **One-command install without Docker** (#49), from a ready-made Linux program now attached to every release (`remoted-x86_64-linux.tar.gz`, one self-contained file, with a SHA-256 checksum):
+  - **Proxmox**: `bash -c "$(curl -fsSL https://raw.githubusercontent.com/Woofson/remote/main/scripts/proxmox-lxc.sh)"` in the host's shell asks a few questions (web apps first, so memory and disk follow), shows a summary, then creates an unprivileged Debian container with Remote in it and shows the address and first admin password. Run again, it offers to update a container it made.
+  - **Debian or Ubuntu**: `curl -fsSL https://raw.githubusercontent.com/Woofson/remote/main/scripts/install.sh | sudo bash` installs Remote as a service (`remote` user, `/opt/remote`, starts at boot). Running it again, or `remote-update`, updates and keeps everything. Optional web apps install a browser reachable only from the machine and switch web apps on. Options for automation, offline installs and uninstalling.
+  - Guide: [Proxmox and Linux install](docs/install-lxc.md), also in the Help center.
+- `remoted --version` prints the version (it used to start the server), and `remoted web-apps on <host:port>` / `off` switches web apps from the command line.
+
 ## [0.33.0] - 2026-12-03
 
 ### Upgrading from 0.31.0
