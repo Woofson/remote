@@ -59,6 +59,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
 
     bootstrap_admin(&db, db_dir)?;
+    // Getting started (#47): only people new to Remote get the tour.
+    db.mark_existing_users_onboarded()?;
 
     let transfer_mgr = TransferManager::new(&config.storage.staging_dir);
     let oidc_service = Arc::new(OidcService::new(config.oidc.clone()));

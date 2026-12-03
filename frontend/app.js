@@ -410,7 +410,7 @@ function onAuthenticated() {
     modal.style.display = 'none';
   }
   updateHeaderProfile();
-  Promise.all([loadConnections(), prefsLoaded, loadLauncherSettings()]).then(restoreRememberedTabs).then(openPendingConnection).then(openPendingShare).then(showLauncherIfIdle);
+  Promise.all([loadConnections(), prefsLoaded, loadLauncherSettings()]).then(restoreRememberedTabs).then(openPendingConnection).then(openPendingShare).then(showLauncherIfIdle).then(maybeStartTour);
   startLoginWatch();
   const serverLocked = !!state.currentUser.locked;
   if (serverLocked || sessionStorage.getItem('remote_session_locked') === 'true') {
@@ -9368,6 +9368,7 @@ function renderLauncher() {
       : 'No connections yet.'}${admin || state.currentUser?.role === 'operator' ? ' <button class="btn btn-secondary btn-sm" onclick="openConnectionsModal()">Open the connections list</button>' : ' Ask an administrator to give you access to a desktop.'}</div>`;
     return;
   }
+  renderSetupChecklist();
   body.innerHTML = sections
     .map((sec) => {
       const key = escapeHtml(sec.key);
@@ -10460,6 +10461,309 @@ async function sendTestEmail() {
     btn.disabled = false;
     btn.textContent = 'Send test';
   }
+}
+
+
+// ================= Getting started (#47) =================
+// A guided tour for people new to Remote (once, at their first sign-in; again from Help), and
+// for admins of a new installation a setup checklist on the Home page. Whether the tour was
+// done or skipped is kept on the account, so it does not come back on another device.
+
+const TOUR_HOME_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>';
+
+/** Visible on screen (not hidden, not zero-sized). */
+function tourVisible(el) {
+  if (!el) return false;
+  const r = el.getBoundingClientRect();
+  return r.width > 4 && r.height > 4 && getComputedStyle(el).visibility !== 'hidden';
+}
+
+const isStaffRole = () => ['admin', 'operator'].includes(state.currentUser?.role);
+
+/**
+ * The steps. `target` finds what the step points at (none: the card sits in the middle);
+ * `before` gets the screen ready (Home shown or hidden); `when` leaves a step out.
+ */
+function tourSteps() {
+  const phone = isPhoneWidth();
+  const name = state.currentUser ? (state.currentUser.display_name || state.currentUser.username) : '';
+  const hasTiles = () => !!document.querySelector('#launcher-body .ltile');
+  return [
+    {
+      title: `Welcome${name ? `, ${name}` : ''}`,
+      text: 'Remote opens your remote desktops, terminals and web apps right here in the browser. This short tour shows where everything is. Skip it any time; Help > Take the tour shows it again.',
+      before: () => showLauncher(),
+    },
+    {
+      title: 'Your Home page',
+      text: () => hasTiles()
+        ? 'Everything you can use, as tiles: desktops, apps, web apps and terminals. Click a tile to open it. The star pins a tile to the front. An "In use" badge shows when someone has it open.'
+        : 'Your desktops, apps and terminals appear here as tiles. Nothing is assigned to you yet: an administrator gives you access.',
+      target: () => document.querySelector('#launcher-body .ltile') ? document.querySelector('#launcher-body .launcher-group') : document.getElementById('launcher-body'),
+      before: () => showLauncher(),
+    },
+    {
+      title: 'Back to Home',
+      text: 'This button brings you back to the Home page from anywhere.',
+      target: () => document.getElementById('btn-header-home'),
+      when: () => !phone,
+    },
+    {
+      title: phone ? 'The menu' : 'All connections',
+      text: (phone
+        ? 'This menu opens the connections list (start typing to find one), the clipboard for copy and paste, your files, and full screen.'
+        : 'The connections list shows everything you can use. Start typing to find one; Enter connects.')
+        + (isStaffRole() ? ' In the connections list, + adds a new connection.' : ''),
+      target: () => document.getElementById(phone ? 'btn-header-tools' : 'btn-header-connections'),
+    },
+    {
+      title: 'The workspace',
+      text: phone
+        ? 'Sessions open here, full screen. Several sessions become tabs at the top of the pane; swipe or tap a tab to switch.'
+        : 'Sessions open here, in a pane. Several sessions in one pane become tabs: + adds one, and tabs can be dragged to reorder them or to another pane.',
+      target: () => document.querySelector('#pane-1 .pane-header'),
+      before: () => hideLauncher(),
+    },
+    {
+      title: 'Panes side by side',
+      text: 'Split the workspace into 1 to 4 panes, for example a desktop next to a terminal. Shortcut: Alt+1 to Alt+4. Going back to fewer panes moves their sessions over as tabs.',
+      target: () => document.getElementById('btn-layout-menu'),
+      when: () => !phone,
+      before: () => hideLauncher(),
+    },
+    {
+      title: 'Session tools',
+      text: phone
+        ? 'With a session open, the ⋯ button in the pane holds its tools: clipboard, files, keyboard, full screen and sharing.'
+        : 'With a session open, its tools appear on the right of the pane: clipboard, files, keyboard layout, full window, full screen, share, and floating it out into its own window.',
+      target: () => document.querySelector('#pane-1 .pane-header-right'),
+      before: () => hideLauncher(),
+    },
+    {
+      title: 'Clipboard and files',
+      text: 'Copy and paste between your computer and a session through the clipboard, and keep files in your own folder or the shared one; Windows sessions see them as drives.',
+      target: () => document.getElementById('btn-header-clipboard'),
+      when: () => !phone,
+    },
+    {
+      title: 'Your account',
+      text: 'Settings for your account: photo and password, two-factor sign-in, theme, and how sessions behave.' + (state.currentUser?.role === 'admin' ? ' As an admin you also find the Admin Control Panel here: users, access, security and more.' : '') + ' Help is here too.',
+      target: () => document.getElementById('btn-user-profile'),
+    },
+    {
+      title: 'That was it',
+      text: hasTiles() ? 'Open a tile on the Home page to start. Have fun!' : 'Once something is assigned to you, it appears on the Home page.',
+      before: () => showLauncher(),
+    },
+  ];
+}
+
+let tour = null;
+
+/** After sign-in: the tour once for people new to Remote, when nothing else is in the way. */
+function maybeStartTour(attempt = 0) {
+  const prefs = state.userPrefs || {};
+  if (prefs.tour || tour || !state.currentUser) return;
+  const busy = state.currentUser.must_change_password
+    || sessionStorage.getItem('remote_session_locked') === 'true'
+    || [...document.querySelectorAll('.modal-overlay')].some((m) => m.style.display === 'flex');
+  if (busy) {
+    // Wait for the password change, the lock screen or an open window (up to half an hour).
+    if (attempt < 900) setTimeout(() => maybeStartTour(attempt + 1), 2000);
+    return;
+  }
+  setTimeout(() => { if (!tour && !(state.userPrefs || {}).tour) startTour(); }, 700);
+}
+
+function startTour() {
+  endTour(null);
+  const steps = tourSteps().filter((st) => !st.when || st.when());
+  tour = { steps, index: 0 };
+  const spot = document.createElement('div');
+  spot.className = 'tour-spot';
+  const card = document.createElement('div');
+  card.className = 'tour-card';
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-live', 'polite');
+  document.body.append(spot, card);
+  tour.spot = spot;
+  tour.card = card;
+  tour.onKey = (e) => {
+    if (!tour) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endTour('skipped'); }
+    else if (e.key === 'ArrowRight' || (e.key === 'Enter' && document.activeElement && card.contains(document.activeElement) && !document.activeElement.matches('button'))) { e.preventDefault(); e.stopPropagation(); tourGo(1); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); tourGo(-1); }
+  };
+  tour.onMove = () => tourPlace();
+  document.addEventListener('keydown', tour.onKey, true);
+  window.addEventListener('resize', tour.onMove);
+  showTourStep();
+}
+
+function tourGo(step) {
+  if (!tour) return;
+  const next = tour.index + step;
+  if (next >= tour.steps.length) return endTour('done');
+  if (next < 0) return;
+  tour.index = next;
+  showTourStep();
+}
+
+function showTourStep() {
+  const st = tour.steps[tour.index];
+  if (st.before) { try { st.before(); } catch (e) {} }
+  const last = tour.index === tour.steps.length - 1;
+  const text = typeof st.text === 'function' ? st.text() : st.text;
+  tour.card.innerHTML = `
+    <div class="tour-progress" aria-hidden="true">${tour.steps.map((_, i) => `<span class="${i === tour.index ? 'on' : i < tour.index ? 'past' : ''}"></span>`).join('')}</div>
+    <h4 class="tour-title">${escapeHtml(st.title)}</h4>
+    <p class="tour-text">${escapeHtml(text)}</p>
+    <div class="tour-actions">
+      <button type="button" class="tour-skip" data-tour="skip">${last ? '' : 'Skip tour'}</button>
+      <span class="tour-count">${tour.index + 1} of ${tour.steps.length}</span>
+      ${tour.index > 0 ? '<button type="button" class="btn btn-secondary btn-sm" data-tour="back">Back</button>' : ''}
+      <button type="button" class="btn btn-accent btn-sm" data-tour="next">${last ? 'Done' : tour.index === 0 ? 'Show me' : 'Next'}</button>
+    </div>`;
+  tour.card.querySelector('[data-tour="skip"]').hidden = last;
+  tour.card.querySelectorAll('[data-tour]').forEach((b) => b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const a = b.dataset.tour;
+    if (a === 'skip') endTour('skipped');
+    else if (a === 'back') tourGo(-1);
+    else tourGo(1);
+  }));
+  // Wait a moment for the screen to settle (Home shown or hidden) before measuring.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    tourPlace();
+    tour && tour.card.querySelector('[data-tour="next"]').focus({ preventScroll: true });
+  }));
+}
+
+/** Put the light on the step's target and the card next to it (in the middle without one). */
+function tourPlace() {
+  if (!tour) return;
+  const st = tour.steps[tour.index];
+  const el = st.target ? st.target() : null;
+  const card = tour.card;
+  const spot = tour.spot;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const cw = card.offsetWidth;
+  const ch = card.offsetHeight;
+  const pad = 6;
+  if (!tourVisible(el)) {
+    spot.classList.add('none');
+    spot.style.cssText = '';
+    card.style.left = `${Math.max(12, (vw - cw) / 2)}px`;
+    card.style.top = `${Math.max(12, (vh - ch) / 2)}px`;
+    return;
+  }
+  spot.classList.remove('none');
+  const r = el.getBoundingClientRect();
+  const box = {
+    left: Math.max(4, r.left - pad),
+    top: Math.max(4, r.top - pad),
+    right: Math.min(vw - 4, r.right + pad),
+    bottom: Math.min(vh - 4, r.bottom + pad),
+  };
+  Object.assign(spot.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.right - box.left}px`, height: `${box.bottom - box.top}px` });
+  // Below the target when there is room, else above, else in the middle of the free side.
+  let top = box.bottom + 12;
+  if (top + ch > vh - 12) top = box.top - ch - 12;
+  if (top < 12) top = Math.max(12, Math.min(vh - ch - 12, (vh - ch) / 2));
+  let left = box.left + (box.right - box.left) / 2 - cw / 2;
+  left = Math.max(12, Math.min(vw - cw - 12, left));
+  card.style.left = `${left}px`;
+  card.style.top = `${top}px`;
+}
+
+/** Close the tour; `how` ("done" or "skipped") is saved so it does not open again by itself. */
+function endTour(how) {
+  if (!tour) return;
+  document.removeEventListener('keydown', tour.onKey, true);
+  window.removeEventListener('resize', tour.onMove);
+  tour.spot.remove();
+  tour.card.remove();
+  tour = null;
+  if (how) {
+    state.userPrefs = Object.assign({}, state.userPrefs, { tour: how });
+    apiFetch('api/me/preferences', { method: 'PUT', body: JSON.stringify({ tour: how }) }).catch(() => {});
+  }
+}
+
+// ---- Setup checklist (admins of a new installation) ----
+let setupStatus = null;
+let setupStatusAt = 0;
+
+async function loadSetupStatus() {
+  if (setupStatus && Date.now() - setupStatusAt < 20000) return setupStatus;
+  const [settings, users] = await Promise.all([
+    apiFetch('api/settings').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    apiFetch('api/users').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+  ]);
+  if (!settings) return null;
+  setupStatus = { status: settings.status || {}, users: Array.isArray(users) ? users : (users && users.users) || [] };
+  setupStatusAt = Date.now();
+  return setupStatus;
+}
+
+/** The checklist items: done or not, and where to go. */
+function setupItems(st) {
+  const me = state.currentUser || {};
+  const s = st.status;
+  return [
+    { label: 'Choose your own admin password', done: !s.admin_must_change, go: () => openPersonalSettings('account') },
+    { label: 'Turn on https', done: location.protocol === 'https:', go: () => window.open('https://github.com/Woofson/remote/blob/main/docs/https.md', '_blank', 'noopener'), note: 'Guide' },
+    { label: 'Two-factor sign-in for your account', done: !(s.local_users_without_2fa || []).includes(me.username), go: () => openPersonalSettings('security') },
+    { label: 'Email for password resets and invitations', done: !!s.email_ready, go: () => openAdminPanel('email') },
+    { label: 'Add your first connection', done: (state.connections || []).some((c) => c.protocol !== 'local_pty'), go: () => openAddConnectionModal() },
+    { label: 'Add people', done: st.users.length > 1, go: () => openAdminPanel('users') },
+    { label: 'Web apps (optional)', done: !!state.webAppsOn, go: () => openAdminPanel('webapps'), optional: true },
+  ];
+}
+
+async function renderSetupChecklist() {
+  const body = document.getElementById('launcher-body');
+  if (!body) return;
+  let box = document.getElementById('setup-checklist');
+  const wanted = state.currentUser?.role === 'admin' && !(state.userPrefs || {}).setup_checklist && !launcherArrange;
+  if (!wanted) { box?.remove(); return; }
+  const st = await loadSetupStatus();
+  if (!st) return;
+  const items = setupItems(st);
+  const required = items.filter((i) => !i.optional);
+  const doneCount = required.filter((i) => i.done).length;
+  if (doneCount === required.length) { box?.remove(); return; }
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'setup-checklist';
+    box.className = 'setup-card';
+  }
+  if (box.nextElementSibling !== body) body.before(box);
+  box.innerHTML = `
+    <div class="setup-head">
+      <h3>Set up Remote</h3>
+      <span class="setup-count">${doneCount} of ${required.length} done</span>
+      <button type="button" class="setup-close" title="Hide this list" aria-label="Hide this list"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    </div>
+    <div class="setup-bar"><i style="width:${Math.round((doneCount / required.length) * 100)}%"></i></div>
+    <ul class="setup-list">${items.map((it, i) => `
+      <li class="${it.done ? 'done' : ''}${it.optional ? ' optional' : ''}">
+        <span class="setup-tick" aria-hidden="true">${it.done ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 12.5 10 17 19 7"/></svg>' : ''}</span>
+        <span class="setup-label">${escapeHtml(it.label)}</span>
+        ${it.done ? '' : `<button type="button" class="btn btn-secondary btn-sm" data-setup="${i}">${escapeHtml(it.note || 'Go')}</button>`}
+      </li>`).join('')}
+    </ul>`;
+  box.querySelector('.setup-close').addEventListener('click', () => {
+    state.userPrefs = Object.assign({}, state.userPrefs, { setup_checklist: 'dismissed' });
+    apiFetch('api/me/preferences', { method: 'PUT', body: JSON.stringify({ setup_checklist: 'dismissed' }) }).catch(() => {});
+    box.remove();
+    showToast('Setup list hidden. The same settings are in the Admin Control Panel.');
+  });
+  box.querySelectorAll('[data-setup]').forEach((b) => b.addEventListener('click', () => {
+    setupStatus = null; // check again when Home is shown next
+    items[Number(b.dataset.setup)].go();
+  }));
 }
 
 

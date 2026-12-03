@@ -5196,3 +5196,98 @@ html.touch-ui .remote-pane.maximized-pane:has(> .pane-body > .pane-tab-body.has-
 .web-select-item.selected { color: var(--woofson-accent, #f59e0b); }
 .web-select-item:disabled { opacity: 0.4; cursor: default; }
 .web-select-group { padding: 6px 10px 2px; font-size: 11px; font-weight: 600; color: var(--woofson-text-muted, #a1a1aa); }
+
+/* Getting started (#47): the tour's light, its card, and the setup checklist on Home. */
+.tour-spot {
+  position: fixed;
+  z-index: 10000;
+  border-radius: 8px;
+  border: 2px solid var(--woofson-accent, #f59e0b);
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55), 0 0 18px rgba(245, 158, 11, 0.35);
+  pointer-events: none;
+  transition: left 0.2s, top 0.2s, width 0.2s, height 0.2s;
+}
+.tour-spot.none { inset: 0; border: 0; border-radius: 0; box-shadow: none; background: rgba(0, 0, 0, 0.55); transition: none; }
+.tour-card {
+  position: fixed;
+  z-index: 10001;
+  width: min(360px, calc(100vw - 24px));
+  padding: 14px 16px 12px;
+  border-radius: var(--radius-md, 8px);
+  background: var(--woofson-bg-panel, #18181b);
+  border: 1px solid var(--woofson-border, #3f3f46);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  color: var(--woofson-text-main, #f4f4f5);
+  transition: left 0.2s, top 0.2s;
+}
+.tour-progress { display: flex; gap: 4px; margin-bottom: 10px; }
+.tour-progress span { flex: 1; height: 3px; border-radius: 2px; background: var(--woofson-border, #3f3f46); }
+.tour-progress span.past { background: color-mix(in srgb, var(--woofson-accent, #f59e0b) 45%, transparent); }
+.tour-progress span.on { background: var(--woofson-accent, #f59e0b); }
+.tour-title { margin: 0 0 6px; font-size: 14px; font-weight: 700; }
+.tour-text { margin: 0 0 12px; font-size: 12.5px; line-height: 1.55; color: var(--woofson-text-muted, #a1a1aa); }
+.tour-actions { display: flex; align-items: center; gap: 8px; }
+.tour-skip { margin-right: auto; padding: 0; border: 0; background: none; color: var(--woofson-text-muted, #a1a1aa); font-size: 12px; cursor: pointer; }
+.tour-skip:hover { color: var(--woofson-accent, #f59e0b); }
+.tour-count { font-size: 11px; color: var(--woofson-text-dim, #71717a); }
+.touch-ui .tour-actions .btn { min-height: 34px; padding: 0 14px; }
+
+.help-tour-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md, 6px);
+  border: 1px solid color-mix(in srgb, var(--woofson-accent, #f59e0b) 45%, transparent);
+  background: var(--woofson-bg-selected, rgba(245, 158, 11, 0.12));
+}
+.help-tour-card h4 { margin: 0 0 3px; font-size: 13px; }
+.help-tour-card p { margin: 0; font-size: 11.5px; color: var(--woofson-text-muted, #a1a1aa); line-height: 1.5; }
+.help-tour-card .btn { margin-left: auto; white-space: nowrap; }
+
+.setup-card {
+  margin: 0 24px 18px;
+  max-width: 620px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--woofson-border, #3f3f46);
+  background: var(--woofson-bg-panel, #18181b);
+}
+.setup-head { display: flex; align-items: center; gap: 10px; }
+.setup-head h3 { margin: 0; font-size: 14px; }
+.setup-count { font-size: 12px; color: var(--woofson-text-muted, #a1a1aa); }
+.setup-close {
+  margin-left: auto;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius, 6px);
+  background: transparent;
+  color: var(--woofson-text-muted, #a1a1aa);
+  opacity: 0.7;
+  cursor: pointer;
+}
+.setup-close:hover { opacity: 1; background: var(--woofson-bg-active); }
+.setup-bar { height: 4px; margin: 8px 0 6px; border-radius: 2px; background: var(--woofson-border, #3f3f46); overflow: hidden; }
+.setup-bar i { display: block; height: 100%; background: var(--woofson-accent, #f59e0b); transition: width 0.3s; }
+.setup-list { list-style: none; margin: 0; padding: 0; }
+.setup-list li { display: flex; align-items: center; gap: 10px; min-height: 34px; font-size: 13px; border-bottom: 1px solid var(--woofson-border, #3f3f46); }
+.setup-list li:last-child { border-bottom: 0; }
+.setup-list li.done .setup-label { color: var(--woofson-text-muted, #a1a1aa); text-decoration: line-through; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
+.setup-list li.optional .setup-label { color: var(--woofson-text-muted, #a1a1aa); }
+.setup-list li .btn { margin-left: auto; }
+.setup-tick {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1.5px solid var(--woofson-border, #3f3f46);
+}
+.setup-list li.done .setup-tick { border-color: var(--woofson-success, #10b981); background: var(--woofson-success, #10b981); color: #fff; }
+@media (max-width: 599.98px) { .setup-card { margin: 0 12px 14px; } }

@@ -682,6 +682,30 @@ impl Database {
         rows.collect()
     }
 
+    /// Getting started (#47), once after the update that added it: people who have already
+    /// signed in are marked as having seen the tour and the setup checklist, so only new
+    /// people get them. On a new installation nobody has signed in yet, so nobody is marked.
+    pub fn mark_existing_users_onboarded(&self) -> SqlResult<()> {
+        const KEY: &str = "onboarding_v1";
+        if self.get_setting(KEY)?.is_some() {
+            return Ok(());
+        }
+        let used: Vec<String> = {
+            let conn = self.conn.lock();
+            let mut stmt = conn.prepare("SELECT id FROM users WHERE last_login IS NOT NULL")?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            rows.collect::<SqlResult<_>>()?
+        };
+        for id in used {
+            let raw = self.get_user_preferences(&id)?;
+            let mut prefs: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&raw).unwrap_or_default();
+            prefs.entry("tour").or_insert_with(|| serde_json::Value::String("existing".into()));
+            prefs.entry("setup_checklist").or_insert_with(|| serde_json::Value::String("existing".into()));
+            self.set_user_preferences(&id, &serde_json::Value::Object(prefs).to_string())?;
+        }
+        self.set_setting(KEY, "1")
+    }
+
     pub fn set_user_preferences(&self, user_id: &str, prefs: &str) -> SqlResult<()> {
         self.conn.lock().execute(
             "INSERT INTO user_preferences (user_id, prefs) VALUES (?1, ?2)

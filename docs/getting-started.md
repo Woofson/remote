@@ -45,6 +45,10 @@ Open `http://<server>:8088` and sign in as **admin**. On first start Remote make
 
 Lost it? Run `remoted reset-admin-password` on the server (`docker exec remote remoted reset-admin-password` for Docker).
 
+After that, a short **tour** shows where everything is (skip it with Esc; **Help > Take the tour** shows it again), and the Home page shows a **Set up Remote** list: your own password, https, two-factor, email, the first connection and adding people. Each item has a button that goes straight there and is ticked off by itself once done. Hide the list with its × when you no longer need it.
+
+People you add later get the same tour once, at their first sign-in.
+
 ## 3. Add your first connection
 
 Press **+** in the connections list.

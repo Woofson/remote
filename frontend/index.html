@@ -1791,7 +1791,16 @@
           <button class="btn btn-icon" onclick="closeHelpModal()" title="Close"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
         </div>
         <div class="modal-body" style="padding: 18px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 16px;">
-          
+
+          <!-- Getting started (#47) -->
+          <div class="help-tour-card">
+            <div>
+              <h4>New to Remote?</h4>
+              <p>A short tour of the Home page, panes, tabs and the session tools. About a minute; skip it any time.</p>
+            </div>
+            <button type="button" class="btn btn-accent btn-sm" onclick="closeHelpModal(); startTour()">Take the tour</button>
+          </div>
+
           <!-- Section 1: HTTP Clipboard Access -->
           <div class="card" style="background: var(--woofson-bg-void, #121214); border: 1px solid var(--woofson-border, #3f3f46); border-radius: var(--radius-md, 6px); padding: 14px;">
             <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
