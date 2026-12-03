@@ -114,3 +114,9 @@ openssl = { version = "0.10", features = ["vendored"] }
 [build-dependencies]
 # Build timestamp for the version info (already a dependency of Remote itself)
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+# Test builds: the libraries Remote uses are optimised, Remote's own code stays quick to
+# rebuild. Unoptimised, connecting is so slow that Windows falls back from a single-app
+# session to a plain desktop. Release builds are not affected.
+[profile.dev.package."*"]
+opt-level = 2
