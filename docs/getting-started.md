@@ -135,7 +135,7 @@ Browsers only allow copying to the clipboard, the microphone in remote desktops 
 | Printing from Windows to a PDF, microphone, sound | Connection editor, Display tab (RDP) |
 | Windows XP and Server 2003 over RDP (old RC4 security, trusted networks only) | Connection editor, General tab: Security *Legacy* |
 | Files: your own folder and a shared folder, also inside RDP sessions | Files button in the header |
-| Branding of the login and lock screens | Admin > Branding |
+| Branding of the login and lock screens, and the logo and name in the app header | Admin > Branding |
 | Direct links for bookmarks and desktop shortcuts | The link button on a connection, or the connection editor |
 | Move connections to another Remote (all, some or one) | Admin > Connections, Export and Import; see below |
 

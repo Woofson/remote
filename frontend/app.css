@@ -117,6 +117,54 @@ html.touch-ui .app-root {
   color: var(--woofson-text-main, #f4f4f5);
 }
 
+/* Header logo and name (#53): a button that always opens About Remote.
+   The logo's height is fixed; its width is capped per screen size. */
+.header-brand {
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border-radius: 6px;
+  cursor: pointer;
+  min-width: 0;
+  font-family: inherit;
+}
+
+.header-brand:hover { background: rgba(255, 255, 255, 0.06); }
+.header-brand:focus-visible { outline: 2px solid var(--woofson-accent, #f59e0b); outline-offset: 1px; }
+
+.header-brand-logo {
+  height: 22px;
+  width: auto;
+  max-width: 160px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.header-brand-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 320px;
+}
+
+.header-brand.show-logo .header-brand-name,
+.header-brand.show-name .header-brand-logo {
+  display: none;
+}
+
+@media (max-width: 1024px) {
+  .header-brand-logo { max-width: 120px; }
+  .header-brand-name { max-width: 200px; }
+}
+
+@media (max-width: 599.98px) {
+  .header-brand-logo { max-width: 96px; }
+  /* Phones: logo and name shows the logo only; name only shows a shortened name. */
+  .header-brand.show-logo_name .header-brand-name { display: none; }
+  .header-brand-name { max-width: 34vw; }
+}
+
 .header-actions {
   display: flex;
   align-items: center;
@@ -3534,6 +3582,30 @@ kbd {
 }
 
 /* Admin > Branding (#30) */
+.brand-subhead {
+  margin: 14px 0 2px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--woofson-text-main, #f4f4f5);
+}
+
+.brand-subhead:first-child { margin-top: 0; }
+
+.brand-select {
+  width: 260px;
+  max-width: 100%;
+}
+
+.brand-header-preview {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--woofson-bg-header, #202024);
+  border: 1px solid var(--woofson-border, #3f3f46);
+}
+
 .brand-thumbs {
   display: flex;
   flex-wrap: wrap;
@@ -3642,6 +3714,72 @@ kbd {
 #app.fs-bar-hidden.full-window-mode .pane-header,
 #app.fs-bar-hidden.fullscreen-mode .pane-header {
   display: none !important;
+}
+
+/* Toolbar shrunk to a round, movable button (#54) */
+.fs-bar-bubble {
+  display: none;
+}
+
+#app.fs-bar-min.full-window-mode .pane-header,
+#app.fs-bar-min.fullscreen-mode .pane-header {
+  display: none !important;
+}
+
+#app.fs-bar-min:not(.fs-bar-hidden).full-window-mode .fs-bar-bubble,
+#app.fs-bar-min:not(.fs-bar-hidden).fullscreen-mode .fs-bar-bubble {
+  display: flex;
+}
+
+.fs-bar-bubble {
+  position: absolute;
+  left: var(--fs-bub-x, calc(50% - 20px));
+  top: var(--fs-bub-y, 12px);
+  z-index: 100;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(18, 18, 20, 0.85);
+  backdrop-filter: blur(16px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6), 0 0 12px rgba(245, 158, 11, 0.12);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  opacity: 0.55;
+  transition: opacity 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.fs-bar-bubble img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.fs-bar-bubble:hover,
+.fs-bar-bubble:focus-visible,
+.fs-bar-bubble.dragging {
+  opacity: 1;
+  border-color: rgba(245, 158, 11, 0.65);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.75), 0 0 18px rgba(245, 158, 11, 0.25);
+}
+
+.fs-bar-bubble.dragging {
+  cursor: grabbing;
+  transition: none;
+}
+
+html.touch-ui .fs-bar-bubble {
+  width: 46px;
+  height: 46px;
+  opacity: 0.7;
 }
 
 /* ==========================================================================

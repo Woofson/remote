@@ -40,7 +40,7 @@ const state = {
   filesPath: '',
   filesArea: 'my',
   filesWritable: true,
-  fsToolbar: { x: null, y: null, hidden: false },
+  fsToolbar: { x: null, y: null, hidden: false, min: false, bx: null, by: null },
   panes: {
     1: { id: 1, socket: null, conn: null, type: null, canvas: null, ctx: null, terminal: null, fitAddon: null, resizeObserver: null },
     2: { id: 2, socket: null, conn: null, type: null, canvas: null, ctx: null, terminal: null, fitAddon: null, resizeObserver: null },
@@ -915,6 +915,9 @@ document.addEventListener('click', (e) => {
   if (!e.target.closest('.header-tools-wrapper')) closeHeaderToolsMenu();
 });
 
+const FS_SHOW_BAR_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="3"/><path d="M12 20v-6"/><path d="m9 17 3-3 3 3"/></svg>';
+const FS_CENTRE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="3" width="10" height="5" rx="2.5"/><path d="M12 21v-9"/><path d="m8 16 4-4 4 4"/></svg>';
+const FS_SHRINK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M3 3l5 5"/><path d="M21 3l-5 5"/><path d="M3 21l5-5"/><path d="M21 21l-5-5"/></svg>';
 const KEYBOARD_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/></svg>';
 
 /** Phones: the session bar's extra buttons (files, clipboard, scaling, share, keyboard, full
@@ -947,7 +950,20 @@ function openPaneMoreMenu(e, paneIndex) {
     });
     popup.appendChild(item);
   });
-  document.body.appendChild(popup);
+  if (inFsToolbarMode()) {
+    // The toolbar's own options in full window and full screen (#54).
+    const extra = [[FS_SHRINK_ICON, 'Shrink toolbar to a button', () => setFsToolbarMin(true)]];
+    const t = state.fsToolbar;
+    if (Number.isFinite(t.x) && Number.isFinite(t.y)) extra.push([FS_CENTRE_ICON, 'Toolbar back to top centre', () => resetFsToolbarPosition()]);
+    for (const [icon, label, run] of extra) {
+      const item = document.createElement('div');
+      item.className = 'dropdown-item';
+      item.innerHTML = `${icon}<span>${label}</span>`;
+      item.addEventListener('click', (ev) => { ev.stopPropagation(); popup.remove(); run(); });
+      popup.appendChild(item);
+    }
+  }
+  (document.fullscreenElement || document.body).appendChild(popup);
   const anchor = e && e.currentTarget && e.currentTarget.getBoundingClientRect ? e.currentTarget.getBoundingClientRect() : { bottom: 80, right: 300 };
   popup.style.top = `${anchor.bottom + 4}px`;
   popup.style.left = `${Math.max(8, anchor.right - 240)}px`;
@@ -1003,20 +1019,21 @@ function inFsToolbarMode() {
 }
 
 function applyFsToolbar(p) {
-  state.fsToolbar = { x: null, y: null, hidden: false, ...(p || {}) };
+  state.fsToolbar = { x: null, y: null, hidden: false, min: false, bx: null, by: null, ...(p || {}) };
   const app = document.getElementById('app');
   if (!app) return;
   const t = state.fsToolbar;
   const moved = Number.isFinite(t.x) && Number.isFinite(t.y);
+  const bubbleMoved = Number.isFinite(t.bx) && Number.isFinite(t.by);
   app.classList.toggle('fs-bar-moved', moved);
   app.classList.toggle('fs-bar-hidden', !!t.hidden);
-  if (moved) {
-    app.style.setProperty('--fs-bar-x', `${t.x}%`);
-    app.style.setProperty('--fs-bar-y', `${t.y}%`);
-  } else {
-    app.style.removeProperty('--fs-bar-x');
-    app.style.removeProperty('--fs-bar-y');
+  app.classList.toggle('fs-bar-min', !!t.min);
+  const pos = [['--fs-bar-x', moved && t.x], ['--fs-bar-y', moved && t.y], ['--fs-bub-x', bubbleMoved && t.bx], ['--fs-bub-y', bubbleMoved && t.by]];
+  for (const [prop, v] of pos) {
+    if (v === false) app.style.removeProperty(prop);
+    else app.style.setProperty(prop, `${v}%`);
   }
+  if (t.min) ensureFsBubbles();
 }
 
 let fsToolbarSaveTimer = null;
@@ -1026,7 +1043,10 @@ function saveFsToolbar() {
     if (!state.jwtToken) return;
     const t = state.fsToolbar;
     const moved = Number.isFinite(t.x) && Number.isFinite(t.y);
-    const value = moved || t.hidden ? { x: moved ? t.x : null, y: moved ? t.y : null, hidden: !!t.hidden } : null;
+    const bubbleMoved = Number.isFinite(t.bx) && Number.isFinite(t.by);
+    const value = moved || bubbleMoved || t.hidden || t.min
+      ? { x: moved ? t.x : null, y: moved ? t.y : null, hidden: !!t.hidden, min: !!t.min, bx: bubbleMoved ? t.bx : null, by: bubbleMoved ? t.by : null }
+      : null;
     apiFetch('api/me/preferences', { method: 'PUT', body: JSON.stringify({ fs_toolbar: value }) }).catch(() => {});
   }, 400);
 }
@@ -1076,9 +1096,125 @@ function startFsToolbarDrag(e) {
 
 function resetFsToolbarPosition(e) {
   if (e) { e.preventDefault(); e.stopPropagation(); }
-  applyFsToolbar({ ...state.fsToolbar, x: null, y: null });
+  applyFsToolbar({ ...state.fsToolbar, x: null, y: null, min: false });
   saveFsToolbar();
 }
+
+// ---- Toolbar shrunk to a round button (#54) ----
+// Double-click (or double-tap) the grip or an empty spot of the toolbar: the toolbar becomes a
+// small movable button. Double-click the button: the toolbar is back. Single click: its menu.
+function setFsToolbarMin(min) {
+  closeFsBubbleMenu();
+  applyFsToolbar({ ...state.fsToolbar, min, hidden: false });
+  saveFsToolbar();
+}
+
+/** One round button per pane, created on first use. */
+function ensureFsBubbles() {
+  for (let i = 1; i <= 4; i++) {
+    const paneEl = document.getElementById(`pane-${i}`);
+    if (!paneEl || paneEl.querySelector(':scope > .fs-bar-bubble')) continue;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'fs-bar-bubble';
+    b.dataset.pane = String(i);
+    b.title = isTouchDevice() ? 'Toolbar. Tap: menu. Double-tap: show the toolbar. Drag to move.' : 'Toolbar. Click: menu. Double-click: show the toolbar. Drag to move.';
+    b.setAttribute('aria-label', 'Toolbar');
+    b.innerHTML = '<img src="assets/icons/remote-160.webp" alt="" draggable="false"/>';
+    b.addEventListener('pointerdown', fsBubblePointerDown);
+    b.addEventListener('click', (e) => e.stopPropagation());
+    b.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFsBubbleMenu(b); }
+    });
+    paneEl.appendChild(b);
+  }
+}
+
+const FS_DOUBLE_MS = 350;
+let fsBubbleTap = { time: 0, timer: null };
+
+function fsBubblePointerDown(e) {
+  if (e.button !== 0) return;
+  const b = e.currentTarget;
+  const box = b.offsetParent;
+  if (!box) return;
+  e.preventDefault();
+  e.stopPropagation();
+  activatePane(Number(b.dataset.pane));
+  const boxRect = box.getBoundingClientRect();
+  const bRect = b.getBoundingClientRect();
+  const startX = e.clientX;
+  const startY = e.clientY;
+  let dragging = false;
+  b.setPointerCapture(e.pointerId);
+  const move = (ev) => {
+    if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+    if (!dragging) { dragging = true; closeFsBubbleMenu(); b.classList.add('dragging'); }
+    const x = Math.min(boxRect.width - bRect.width, Math.max(0, bRect.left - boxRect.left + ev.clientX - startX));
+    const y = Math.min(boxRect.height - bRect.height, Math.max(0, bRect.top - boxRect.top + ev.clientY - startY));
+    applyFsToolbar({ ...state.fsToolbar, bx: +(x / boxRect.width * 100).toFixed(2), by: +(y / boxRect.height * 100).toFixed(2) });
+  };
+  const up = (ev) => {
+    b.removeEventListener('pointermove', move);
+    b.removeEventListener('pointerup', up);
+    b.removeEventListener('pointercancel', up);
+    b.classList.remove('dragging');
+    if (dragging) {
+      fsBubbleTap.time = 0;
+      saveFsToolbar();
+      return;
+    }
+    if (ev.type === 'pointercancel') return;
+    const now = performance.now();
+    if (now - fsBubbleTap.time < FS_DOUBLE_MS) {
+      clearTimeout(fsBubbleTap.timer);
+      fsBubbleTap = { time: 0, timer: null };
+      setFsToolbarMin(false);
+      return;
+    }
+    fsBubbleTap.time = now;
+    clearTimeout(fsBubbleTap.timer);
+    fsBubbleTap.timer = setTimeout(() => { fsBubbleTap.timer = null; openFsBubbleMenu(b); }, FS_DOUBLE_MS);
+  };
+  b.addEventListener('pointermove', move);
+  b.addEventListener('pointerup', up);
+  b.addEventListener('pointercancel', up);
+}
+
+function closeFsBubbleMenu() {
+  const m = document.getElementById('session-tools-menu');
+  if (m && m.dataset.bubble) m.remove();
+}
+
+function openFsBubbleMenu(bubble) {
+  const pane = state.panes[Number(bubble.dataset.pane)];
+  if (pane) openSessionToolsMenu(pane, bubble, { bubble: true });
+}
+
+// Double-click or double-tap on the grip or an empty spot of the floating toolbar shrinks it.
+(() => {
+  let last = { time: 0, x: 0, y: 0 };
+  let down = null;
+  const isSpot = (t) => t instanceof Element && t.closest('.pane-header') && (
+    t.closest('.pane-bar-grip')
+    || t.matches('.pane-header, .pane-header-left, .pane-header-right, .pane-tabs'));
+  document.addEventListener('pointerdown', (e) => {
+    down = e.button === 0 && inFsToolbarMode() && isSpot(e.target) ? { x: e.clientX, y: e.clientY } : null;
+  }, true);
+  document.addEventListener('pointerup', (e) => {
+    if (!down) return;
+    const still = Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6;
+    down = null;
+    if (!still) { last.time = 0; return; }
+    const now = performance.now();
+    if (now - last.time < FS_DOUBLE_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24) {
+      last.time = 0;
+      setFsToolbarMin(true);
+    } else {
+      last = { time: now, x: e.clientX, y: e.clientY };
+    }
+  }, true);
+})();
 
 // Holding the pointer (mouse, pen or finger) at the very top edge for a second brings a hidden toolbar back.
 (() => {
@@ -3551,7 +3687,7 @@ function setupTouchScreen() {
  * layout, files, clipboard, scaling, share, full window, fullscreen), the tabs, and Disconnect.
  * Each entry presses the toolbar's own button, so it behaves exactly the same.
  */
-function openSessionToolsMenu(pane, anchor) {
+function openSessionToolsMenu(pane, anchor, { bubble = false } = {}) {
   const old = document.getElementById('session-tools-menu');
   if (old) {
     old.remove();
@@ -3564,6 +3700,7 @@ function openSessionToolsMenu(pane, anchor) {
   menu.id = 'session-tools-menu';
   menu.className = 'session-tools-menu';
   menu.dataset.tab = String(pane.tabId);
+  if (bubble) menu.dataset.bubble = '1';
   const close = () => {
     menu.remove();
     document.removeEventListener('pointerdown', outside, true);
@@ -3576,6 +3713,13 @@ function openSessionToolsMenu(pane, anchor) {
     item.addEventListener('click', (e) => { e.stopPropagation(); close(); run(); });
     menu.appendChild(item);
   };
+  if (bubble) {
+    // Opened from the round toolbar button (#54): getting the toolbar back comes first.
+    add(FS_SHOW_BAR_ICON, 'Show toolbar', () => setFsToolbarMin(false), { note: isTouchDevice() ? 'double-tap' : 'double-click' });
+    const t = state.fsToolbar;
+    if (Number.isFinite(t.x) && Number.isFinite(t.y)) add(FS_CENTRE_ICON, 'Toolbar back to top centre', () => resetFsToolbarPosition());
+    menu.insertAdjacentHTML('beforeend', '<div class="stm-sep"></div>');
+  }
   const app = document.getElementById('app');
   const inFullWindow = app && app.classList.contains('full-window-mode');
   const buttons = [...paneEl.querySelectorAll('.pane-header-right .pane-btn')].filter((b) => b.style.display !== 'none'
@@ -3627,12 +3771,21 @@ function openSessionToolsMenu(pane, anchor) {
     menu.insertAdjacentHTML('beforeend', '<div class="stm-sep"></div>');
     add('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>', 'Disconnect', () => closeBtn.click(), { cls: 'danger' });
   }
-  document.body.appendChild(menu);
-  // Above the key bar, at its right end.
+  // In a pane's own full screen only that pane is shown, so the menu goes inside it.
+  (document.fullscreenElement || document.body).appendChild(menu);
   const r = anchor.getBoundingClientRect();
   const vh = window.visualViewport ? window.visualViewport.height + window.visualViewport.offsetTop : window.innerHeight;
-  menu.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
-  menu.style.bottom = `${Math.max(8, vh - r.top + 6)}px`;
+  if (bubble) {
+    // Next to the round button: below it when there is room, otherwise above; kept on screen.
+    const mw = menu.offsetWidth;
+    const mh = menu.offsetHeight;
+    menu.style.left = `${Math.max(8, Math.min(window.innerWidth - mw - 8, r.left + r.width / 2 - mw / 2))}px`;
+    menu.style.top = `${vh - r.bottom - 6 >= mh || r.top < vh / 2 ? Math.min(r.bottom + 6, vh - mh - 8) : Math.max(8, r.top - mh - 6)}px`;
+  } else {
+    // Above the key bar, at its right end.
+    menu.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
+    menu.style.bottom = `${Math.max(8, vh - r.top + 6)}px`;
+  }
   setTimeout(() => document.addEventListener('pointerdown', outside, true), 0);
 }
 
@@ -11714,8 +11867,25 @@ function applyBranding() {
       ['--woofson-accent', '--woofson-accent-hover', '--login-accent-rgb'].forEach((p) => el.style.removeProperty(p));
     }
   });
+  applyHeaderBranding(b);
   randomizeLoginBackground();
   updateVersionText();
+}
+
+/** The app header's logo and name (#53). Clicking them always opens About Remote. */
+function applyHeaderBranding(b) {
+  const btn = document.getElementById('header-brand');
+  const img = document.getElementById('header-brand-logo');
+  const name = document.getElementById('header-brand-name');
+  if (!btn || !img || !name) return;
+  const show = ['logo_name', 'logo', 'name'].includes(b.header_show) ? b.header_show : 'logo_name';
+  btn.classList.remove('show-logo_name', 'show-logo', 'show-name');
+  btn.classList.add(`show-${show}`);
+  const text = b.header_name || 'Remote';
+  name.textContent = text;
+  img.src = b.header_logo_url || BRAND_DEFAULTS.logo;
+  img.alt = text;
+  btn.setAttribute('aria-label', `${text}: about Remote`);
 }
 
 // ---- Admin > Branding ----
@@ -11733,6 +11903,10 @@ async function loadAdminBranding() {
     logo: b.logo || null,
     wallpapers: [...(b.wallpapers || [])],
     accent: b.accent || null,
+    header_show: b.header_show || 'logo_name',
+    header_name: b.header_name || '',
+    header_picture: b.header_picture || '',
+    header_logo: b.header_logo || null,
   };
   renderAdminBranding();
 }
@@ -11747,6 +11921,7 @@ function renderAdminBranding() {
   const v = (x) => escapeHtml(x == null ? '' : String(x));
   const accent = d.accent || '#f59e0b';
   body.innerHTML = `
+    <h4 class="brand-subhead">Login and lock screens</h4>
     <p class="pw-hint" style="margin:0 0 6px;">Make the login and lock screens your own. Everyone sees these before signing in. Empty fields and removed pictures fall back to Remote's defaults.</p>
     <div class="sec-row">
       <div class="sec-label">Logo<div class="pw-hint">Shown on the login screen. Square pictures work best; transparent PNG or WebP is fine.</div></div>
@@ -11792,6 +11967,38 @@ function renderAdminBranding() {
         <button type="button" class="btn btn-secondary btn-sm" onclick="brandReset('accent')" ${d.accent ? '' : 'disabled'}>Reset</button>
       </div>
     </div>
+    <h4 class="brand-subhead">App header</h4>
+    <p class="pw-hint" style="margin:0 0 6px;">The logo and name at the top left, shown to everyone after signing in. Clicking them always opens About Remote.</p>
+    <div class="sec-row">
+      <div class="sec-label">Show</div>
+      <div class="sec-field">
+        <select id="brand-header-show" class="form-input brand-select" onchange="brandDraft.header_show = this.value; renderAdminBranding()">
+          ${[['logo_name', 'Logo and name'], ['logo', 'Logo only'], ['name', 'Name only']].map(([val, label]) => `<option value="${val}" ${d.header_show === val ? 'selected' : ''}>${label}</option>`).join('')}
+        </select>
+      </div>
+    </div>
+    ${d.header_show !== 'name' ? `<div class="sec-row">
+      <div class="sec-label">Header logo<div class="pw-hint">Height is fixed at 22 px. Width up to 160 px on computers, 120 px on tablets and 96 px on phones; wider pictures are shrunk to fit. On phones, "Logo and name" shows the logo only.</div></div>
+      <div class="sec-field" style="flex-direction:column; align-items:flex-start;">
+        <select id="brand-header-picture" class="form-input brand-select" onchange="brandHeaderPicture(this.value)">
+          <option value="" ${!d.header_picture ? 'selected' : ''}>Remote logo</option>
+          <option value="login" ${d.header_picture === 'login' ? 'selected' : ''} ${d.logo ? '' : 'disabled'}>Same as the login logo${d.logo ? '' : ' (none uploaded)'}</option>
+          <option value="own" ${d.header_picture === 'own' ? 'selected' : ''}>Own header picture</option>
+        </select>
+        <div class="brand-header-preview">${brandHeaderPreview(d)}</div>
+        ${d.header_picture === 'own' ? `<div style="display:flex; gap:6px;">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('brand-header-file').click()">${d.header_logo ? 'Replace picture' : 'Upload picture'}</button>
+        </div>` : ''}
+        <input type="file" id="brand-header-file" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="brandUpload(event, 'header')"/>
+      </div>
+    </div>` : ''}
+    ${d.header_show !== 'logo' ? `<div class="sec-row">
+      <div class="sec-label">Header name</div>
+      <div class="sec-field">
+        <input type="text" id="brand-header-name" class="form-input mail-wide" maxlength="30" value="${v(d.header_name)}" placeholder="Remote" oninput="brandDraft.header_name = this.value"/>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="brandReset('header_name')">Reset</button>
+      </div>
+    </div>` : ''}
     <div class="sec-actions">
       <span class="pw-error" id="brand-error"></span>
       <button type="button" class="btn btn-secondary btn-sm" onclick="brandResetAll()">Reset all to Remote defaults</button>
@@ -11805,7 +12012,25 @@ function brandReset(what) {
   if (what === 'subtitle') brandDraft.subtitle = '';
   if (what === 'wallpapers') brandDraft.wallpapers = [];
   if (what === 'accent') brandDraft.accent = null;
+  if (what === 'header_name') brandDraft.header_name = '';
   renderAdminBranding();
+}
+
+/** What the header picture will look like, at its real size. */
+function brandHeaderPreview(d) {
+  let src = BRAND_DEFAULTS.logo;
+  if (d.header_picture === 'login' && d.logo) src = brandFileUrl(d.logo);
+  if (d.header_picture === 'own') {
+    if (!d.header_logo) return '<span class="pw-hint">No picture uploaded yet</span>';
+    src = brandFileUrl(d.header_logo);
+  }
+  return `<img src="${escapeHtml(src)}" alt="" class="header-brand-logo"/>`;
+}
+
+function brandHeaderPicture(value) {
+  brandDraft.header_picture = value;
+  renderAdminBranding();
+  if (value === 'own' && !brandDraft.header_logo) document.getElementById('brand-header-file')?.click();
 }
 
 function brandRemoveWallpaper(i) {
@@ -11844,15 +12069,19 @@ async function brandUpload(event, kind) {
   for (const file of files) {
     if (kind === 'wallpaper' && brandDraft.wallpapers.length >= 20) break;
     try {
+      // Header pictures: four times the largest shown size (160 x 22), so they stay sharp.
       const blob = kind === 'logo'
         ? await brandShrinkImage(file, 256, 256, 'image/webp')
-        : await brandShrinkImage(file, 2560, 1440, 'image/webp');
+        : kind === 'header'
+          ? await brandShrinkImage(file, 640, 88, 'image/webp')
+          : await brandShrinkImage(file, 2560, 1440, 'image/webp');
       const form = new FormData();
       form.append('file', blob, 'image');
       const res = await apiFetch('api/admin/branding/image', { method: 'POST', body: form });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Upload failed');
       if (kind === 'logo') brandDraft.logo = data.file;
+      else if (kind === 'header') { brandDraft.header_logo = data.file; brandDraft.header_picture = 'own'; }
       else if (!brandDraft.wallpapers.includes(data.file)) brandDraft.wallpapers.push(data.file);
     } catch (e) {
       if (errEl) errEl.textContent = `${file.name}: ${e.message}`;
@@ -11867,7 +12096,10 @@ async function saveBranding(payload = null) {
   const d = payload || brandDraft;
   const res = await apiFetch('api/admin/branding', {
     method: 'PUT',
-    body: JSON.stringify({ title: d.title, subtitle: d.subtitle, logo: d.logo, wallpapers: d.wallpapers, accent: d.accent }),
+    body: JSON.stringify({
+      title: d.title, subtitle: d.subtitle, logo: d.logo, wallpapers: d.wallpapers, accent: d.accent,
+      header_show: d.header_show || 'logo_name', header_name: d.header_name || '', header_picture: d.header_picture || '', header_logo: d.header_logo || null,
+    }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -11881,9 +12113,9 @@ async function saveBranding(payload = null) {
 }
 
 async function brandResetAll() {
-  const ok = await uiConfirm('Reset the logo, texts, wallpapers and accent colour to Remote\'s defaults? Uploaded pictures are deleted.', { title: 'Reset branding', okText: 'Reset all', danger: true });
+  const ok = await uiConfirm('Reset the logos, texts, wallpapers, accent colour and app header to Remote\'s defaults? Uploaded pictures are deleted.', { title: 'Reset branding', okText: 'Reset all', danger: true });
   if (!ok) return;
-  await saveBranding({ title: '', subtitle: '', logo: null, wallpapers: [], accent: null });
+  await saveBranding({ title: '', subtitle: '', logo: null, wallpapers: [], accent: null, header_show: 'logo_name', header_name: '', header_picture: '', header_logo: null });
 }
 
 // ==========================================================================

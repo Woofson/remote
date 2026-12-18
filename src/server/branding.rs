@@ -1,5 +1,6 @@
 //! Login and lock screen branding (#30): logo, title, welcome text, wallpapers and
-//! accent colour, set by admins and shown to everyone before sign-in.
+//! accent colour, set by admins and shown to everyone before sign-in. Also the logo and
+//! name in the app header (#53).
 
 use super::*;
 use serde::Serialize;
@@ -22,6 +23,7 @@ pub const MAX_BRANDING_IMAGE: usize = 6 * 1024 * 1024;
 const MAX_WALLPAPERS: usize = 20;
 const MAX_TITLE: usize = 60;
 const MAX_SUBTITLE: usize = 160;
+const MAX_HEADER_NAME: usize = 30;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -36,6 +38,14 @@ pub struct Branding {
     pub wallpapers: Vec<String>,
     /// `#rrggbb`, or none for the Woofson amber.
     pub accent: Option<String>,
+    /// What the app header shows: empty (logo and name), `logo` or `name`.
+    pub header_show: String,
+    /// The name in the app header; empty keeps "Remote".
+    pub header_name: String,
+    /// The header picture: empty (Remote's), `login` (the login logo) or `own` (`header_logo`).
+    pub header_picture: String,
+    /// Stored image file name of the header's own picture.
+    pub header_logo: Option<String>,
 }
 
 impl Branding {
@@ -52,7 +62,16 @@ impl Branding {
     }
 
     fn files(&self) -> impl Iterator<Item = &String> {
-        self.logo.iter().chain(self.wallpapers.iter())
+        self.logo.iter().chain(self.wallpapers.iter()).chain(self.header_logo.iter())
+    }
+
+    /// The picture the header shows, or none for Remote's own.
+    fn header_logo_file(&self) -> Option<&String> {
+        match self.header_picture.as_str() {
+            "login" => self.logo.as_ref(),
+            "own" => self.header_logo.as_ref(),
+            _ => None,
+        }
     }
 
     fn public_view(&self) -> Value {
@@ -66,6 +85,11 @@ impl Branding {
             "wallpapers": self.wallpapers,
             "wallpaper_urls": self.wallpapers.iter().map(url).collect::<Vec<_>>(),
             "accent": self.accent,
+            "header_show": if self.header_show.is_empty() { "logo_name" } else { self.header_show.as_str() },
+            "header_name": self.header_name,
+            "header_picture": self.header_picture,
+            "header_logo": self.header_logo,
+            "header_logo_url": self.header_logo_file().map(url),
         })
     }
 }
@@ -170,7 +194,31 @@ pub async fn api_set_branding(State(state): State<AppState>, headers: HeaderMap,
     if wallpapers.len() > MAX_WALLPAPERS {
         return Err(bad("Too many wallpapers (20 at most)"));
     }
-    let b = Branding { title, subtitle, logo: p.logo.filter(|l| !l.is_empty()), wallpapers, accent };
+    let header_show = match p.header_show.trim() {
+        "" | "logo_name" => String::new(),
+        s @ ("logo" | "name") => s.to_string(),
+        _ => return Err(bad("Unknown choice for what the header shows")),
+    };
+    let header_name = p.header_name.trim().to_string();
+    if header_name.chars().count() > MAX_HEADER_NAME {
+        return Err(bad("The header name is too long (30 characters at most)"));
+    }
+    let logo = p.logo.filter(|l| !l.is_empty());
+    let mut header_logo = p.header_logo.filter(|l| !l.is_empty());
+    let header_picture = match p.header_picture.trim() {
+        "" => String::new(),
+        "login" if logo.is_some() => "login".to_string(),
+        // The login logo was removed: back to Remote's.
+        "login" => String::new(),
+        "own" if header_logo.is_some() => "own".to_string(),
+        "own" => return Err(bad("Upload a header picture first, or pick another one")),
+        _ => return Err(bad("Unknown choice for the header picture")),
+    };
+    if header_picture != "own" {
+        // Only kept while it is in use, so unused pictures are cleaned up below.
+        header_logo = None;
+    }
+    let b = Branding { title, subtitle, logo, wallpapers, accent, header_show, header_name, header_picture, header_logo };
     let dir = branding_dir(&state);
     for f in b.files() {
         if !valid_file_name(f) || !dir.join(f).is_file() {
@@ -192,11 +240,14 @@ pub async fn api_set_branding(State(state): State<AppState>, headers: HeaderMap,
 
     let details = if b.is_custom() {
         format!(
-            "logo {}, {} wallpaper(s), accent {}, title {}",
+            "logo {}, {} wallpaper(s), accent {}, title {}, header {} / picture {} / name {}",
             if b.logo.is_some() { "custom" } else { "default" },
             b.wallpapers.len(),
             b.accent.as_deref().unwrap_or("default"),
-            if b.title.is_empty() { "default" } else { "custom" }
+            if b.title.is_empty() { "default" } else { "custom" },
+            if b.header_show.is_empty() { "logo and name" } else { b.header_show.as_str() },
+            if b.header_picture.is_empty() { "default" } else { b.header_picture.as_str() },
+            if b.header_name.is_empty() { "default" } else { "custom" }
         )
     } else {
         "reset to Remote defaults".to_string()
@@ -222,5 +273,21 @@ mod tests {
         assert!(valid_accent("#f59e0b"));
         assert!(!valid_accent("red"));
         assert!(!Branding::default().is_custom());
+    }
+
+    #[test]
+    fn header_picture_choice() {
+        let login = format!("{}.webp", "a".repeat(64));
+        let own = format!("{}.webp", "b".repeat(64));
+        let mut b = Branding { logo: Some(login.clone()), header_logo: Some(own.clone()), ..Default::default() };
+        assert_eq!(b.header_logo_file(), None);
+        b.header_picture = "login".into();
+        assert_eq!(b.header_logo_file(), Some(&login));
+        b.header_picture = "own".into();
+        assert_eq!(b.header_logo_file(), Some(&own));
+        assert!(b.files().any(|f| *f == own));
+        let view = Branding::default().public_view();
+        assert_eq!(view["header_show"], "logo_name");
+        assert!(view["header_logo_url"].is_null());
     }
 }
