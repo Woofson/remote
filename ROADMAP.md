@@ -27,8 +27,8 @@ Day-to-day planning lives in [GitHub Issues](https://github.com/Woofson/remote/i
 - Two-factor authentication (TOTP) with recovery codes; admin session rules: 2FA per role, login lifetime, idle lock or sign-out, server-enforced lock screen ([#26](https://github.com/Woofson/remote/issues/26)).
 - RDP sound in the browser and working display settings: wallpaper, window contents while dragging, animations, themes, font smoothing ([#25](https://github.com/Woofson/remote/issues/25), [#28](https://github.com/Woofson/remote/issues/28)).
 - Direct links that open a connection, for bookmarks and shortcuts ([#29](https://github.com/Woofson/remote/issues/29)).
-- Login and lock screen branding: logo, texts, accent colour and wallpapers, with reset to defaults ([#30](https://github.com/Woofson/remote/issues/30)).
-- Movable and hideable toolbar in full window and full screen.
+- Login and lock screen branding: logo, texts, accent colour and wallpapers, with reset to defaults ([#30](https://github.com/Woofson/remote/issues/30)); the app header's logo and name ([#53](https://github.com/Woofson/remote/issues/53)).
+- Movable and hideable toolbar in full window and full screen, which also shrinks to a small round button ([#54](https://github.com/Woofson/remote/issues/54)).
 - Keyboard layouts sent to Windows, "Auto" from the browser language; VNC dead keys ([#6](https://github.com/Woofson/remote/issues/6)).
 - Tabs: several sessions per pane, drag to reorder or move between panes, remembered per user, hidden remote desktops pause their screen updates ([#7](https://github.com/Woofson/remote/issues/7)).
 - Floating session windows: float out and dock back, move, resize, minimise, maximise, remembered per user ([#8](https://github.com/Woofson/remote/issues/8)).

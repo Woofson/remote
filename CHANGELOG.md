@@ -6,6 +6,26 @@ All notable changes to Remote are documented here. The project follows [Semantic
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-18
+
+### Upgrading from 0.34.0
+- Nothing to do. Nothing changes for anyone until an admin uses the new branding options.
+- Reload open browser tabs once (Ctrl+F5).
+
+### Added
+- **Several apps in one session** (#50): opening another single app on the same machine with the same Windows account starts it in the session that is already open, in the same tab, instead of disconnecting the first. An **app bar** at the bottom of the tab lists the open windows with their program icons: click to bring one forward, minimise it or show it again. The tab shows the active window's title. ([guide](docs/single-apps.md))
+- **UltraVNC sign-in with a Windows account** (#23): UltraVNC's MS-Logon II, III and IV, so people log in with their own Windows account. Clear messages when the server asks for a Windows login that is missing, and for the SecureVNC plugin, which Remote does not support. Setup steps in [Getting started](docs/getting-started.md#ultravnc).
+- **App header branding** (#53): Admin > Branding sets what the header shows (logo and name, logo only, or name only), the header picture (Remote's, the login logo, or an own picture, also a wide wordmark) and the name. The picture is 22 px high and at most 160 px wide on computers, 120 px on tablets and 96 px on phones. Clicking the logo or name always opens About Remote.
+- **Toolbar as a round button** (#54): in full window and full screen, double-click (or double-tap) the toolbar's handle or an empty spot on it to shrink it to a small round button. Drag the button anywhere; click it for the toolbar's menu; double-click it to get the toolbar back. Its place is saved on your account.
+
+### Changed
+- **Much lighter remote desktops**: only the part of the picture that changed is processed. Dragging a window in an app or desktop session went from 15–89% to about 1% of a server processor core in tests.
+- *Toolbar back to top centre* moved from double-clicking the toolbar's handle to the round button's menu (and the "…" menu on phones).
+
+### Fixed
+- Windows logon notices no longer end the session, and a session taken over by another connection says so clearly.
+- Proxmox install helper: picks the container template for the host's processor, shows a clear error when a container does not start, and no longer prints locale warnings (#49).
+
 ## [0.34.0] - 2026-12-03
 
 ### Upgrading from 0.33.0
