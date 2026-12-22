@@ -71,6 +71,7 @@ Builds on the Proxmox integration (#9), pools (#39), the Home page (#10), tabs (
 ## Later
 
 - **Video in single apps**: video from Windows also for single apps (follow-up to [#52](https://github.com/Woofson/remote/issues/52)).
+- **Game-style streaming, organised by Remote**: pairing, access and Home page tiles for a self-hosted streaming host on Windows PCs and the streaming app on devices, for 60+ pictures a second ([#55](https://github.com/Woofson/remote/issues/55)).
 - **SpaceMouse passthrough**: a 3D mouse on your own computer works in Windows programs ([#51](https://github.com/Woofson/remote/issues/51)).
 - **Web apps, continued**: keep a web app's login per user, pass the Remote username to apps with header sign-in, several pages in one session ([#44](https://github.com/Woofson/remote/issues/44)).
 - **Session limits**: maximum concurrent sessions per user or connection, time-of-day access windows.

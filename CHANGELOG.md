@@ -6,6 +6,14 @@ All notable changes to Remote are documented here. The project follows [Semantic
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-22
+
+### Upgrading from 0.36.0
+- Nothing to do. Docker and the release download skipped 0.36.0: update from 0.35.0 straight to 0.36.1 and read the 0.36.0 notes below.
+
+### Fixed
+- **Docker image and Linux download build again**: the drive library of the new RDP engine did not compile for the static Linux build both use, so 0.36.0 has no Docker image or download. Remote carries a fixed copy of that library until the fix is upstream. Installs with `cargo install` were not affected.
+
 ## [0.36.0] - 2026-12-22
 
 ### Upgrading from 0.35.0
