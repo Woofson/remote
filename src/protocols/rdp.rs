@@ -596,6 +596,9 @@ pub async fn handle_rdp_session(socket: WebSocket, params: RdpConnectionParams) 
         .with_credssp(!params.legacy_security)
         .with_tls(true)
         .with_legacy_security(params.legacy_security)
+        // Graphics pipeline (#52) for desktops. Not for Windows XP and Server 2003 (they have
+        // none) and not yet for single apps: there Windows sends each window as its own surface.
+        .with_graphics_pipeline(!params.legacy_security && params.app_program.is_none())
         // Without NLA the password only signs in when the client asks for automatic sign-in.
         .with_autologon(params.legacy_security && !password.is_empty())
         .with_pointer_software_rendering(true)

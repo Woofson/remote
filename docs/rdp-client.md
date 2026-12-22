@@ -138,6 +138,30 @@ Remote does not use). Remote's copy was ported to the new library interfaces ins
   when it is not valid UTF-16 (the connection then failed now and then, also before the
   update); `blank_server_ime_name` blanks it.
 
+## Graphics pipeline (#52)
+
+`graphics.rs` registers the graphics pipeline channel (MS-RDPEGFX) and
+`with_graphics_pipeline` sets the matching connect flag. Windows then sends the screen
+in its newer formats (RemoteFX Progressive, ClearCodec, Planar, solid fills, surface
+caches); `ironrdp-session` decodes them into the same session image, so the picture
+path, recording and session sharing are unchanged. A resize completes through the
+pipeline's graphics reset instead of a reactivation.
+
+- Video is not offered yet: every capability set carries `AVC_DISABLED` and there is no
+  H.264 decoder. The small cache (16 MB) is asked for, to keep each session light.
+- Used for desktops only. Legacy RDP (XP, Server 2003) has no pipeline; single apps stay
+  on the classic updates for now, as Windows sends each app window as its own surface
+  there (`WindowSurfaceUpdates`).
+- Measured against 0.35.1 on Windows 11, 1600x900, LAN mode, release builds:
+
+  | Test (20 s)            | Server CPU    | From Windows    | Memory         |
+  |------------------------|---------------|-----------------|----------------|
+  | Dragging a window      | 14.2% → 11.0% | 6.5 MB → 0.4 MB | 90 MB → 123 MB |
+  | Text scrolling quickly | 51.3% → 38.9% | 63 MB → 5 MB    | 87 MB → 115 MB |
+  | Start menu, idle       | about equal   | 0.7 MB → 0.06 MB| +30 MB         |
+
+  The browser got slightly more pictures in the same time (smoother movement).
+
 ## Syncing with a new upstream release
 
 Since `ironrdp-client` 0.3.0 the upstream engine is far larger than Remote needs (see

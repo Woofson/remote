@@ -1,6 +1,6 @@
 [package]
 name = "remoted"
-version = "0.35.1"
+version = "0.35.2"
 edition = "2021"
 authors = ["Bolt J Woofson <labs@boop.no>"]
 description = "Web gateway and small VDI: RDP, VNC, SSH, Telnet, local shells and LAN web apps in the browser, with a Home page, single Windows apps and virtual machines that start on demand, in one Rust binary"
@@ -103,6 +103,8 @@ ironrdp-cliprdr = "0.10.0"
 ironrdp-rdpsnd = "0.12.0"
 ironrdp-svc = "0.11.0"
 ironrdp-core = "0.3.1"
+# Graphics pipeline (#52): Windows' newer screen formats, decoded by ironrdp-session.
+ironrdp-egfx = "0.6"
 smallvec = "1.16.0"
 rustls = { version = "0.23.43", default-features = false, features = ["aws_lc_rs", "ring", "std"] }
 ldap3 = { version = "0.12.1", default-features = false, features = ["tls-rustls-ring"] }

@@ -217,6 +217,9 @@ pub struct ChannelConfig {
     /// The caller registers the "rail" channel that starts the program.
     pub remote_app: bool,
 
+    /// Remote addition (#52): offer the graphics pipeline (MS-RDPEGFX). See `graphics`.
+    pub graphics_pipeline: bool,
+
     /// Remote addition (#11, #50): told about the app's windows (names, minimised, active,
     /// icons) for the app bar in the browser, as there is no taskbar.
     pub remote_app_windows: Option<AppWindowsHook>,
@@ -268,6 +271,7 @@ impl Default for ChannelConfig {
             external_audio: false,
             audio_capture: false,
             remote_app: false,
+            graphics_pipeline: false,
             remote_app_windows: None,
             legacy_security: false,
         }
@@ -989,6 +993,14 @@ impl ConfigBuilder {
         self
     }
 
+    /// Remote addition (#52): offer the graphics pipeline, so Windows sends its newer screen
+    /// formats. Windows falls back to the classic updates when it does not take it.
+    #[must_use]
+    pub fn with_graphics_pipeline(mut self, enabled: bool) -> Self {
+        self.channels.graphics_pipeline = enabled;
+        self
+    }
+
     /// Remote addition (#42): connect with the old RDP security (Windows XP, Server 2003).
     #[must_use]
     pub fn with_legacy_security(mut self, enabled: bool) -> Self {
@@ -1308,7 +1320,8 @@ impl ConfigBuilder {
             remote_application_mode: false,
             rail_support_level: ironrdp_pdu::rdp::capability_sets::RailSupportLevel::empty(),
             dynamic_time_zone: None,
-            support_dyn_vc_gfx_protocol: false,
+            // Remote addition (#52): the channel itself is registered in `rdp.rs`.
+            support_dyn_vc_gfx_protocol: self.channels.graphics_pipeline,
             rdp_version: ironrdp_pdu::gcc::RdpVersion::V5_PLUS,
         };
 

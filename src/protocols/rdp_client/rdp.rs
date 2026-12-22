@@ -262,6 +262,10 @@ fn build_connector(
     let mut drdynvc = ironrdp_dvc::DrdynvcClient::new()
         .with_dynamic_channel(DisplayControlClient::new(|_| Ok(Vec::new())))
         .with_dynamic_channel(EchoClient::new());
+    // Remote addition (#52): the graphics pipeline; ActiveStage paints it into the session picture.
+    if config.channels.graphics_pipeline {
+        drdynvc = drdynvc.with_dynamic_channel(super::graphics::client());
+    }
 
     // Attach DVC pipe proxies.
     #[cfg(any())]
