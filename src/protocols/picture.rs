@@ -255,7 +255,7 @@ pub fn encode_update(pieces: Vec<Piece>) -> Vec<u8> {
 
 /// A minimal PNG (8-bit RGB, no interlace). Each row uses whichever of the None, Sub and
 /// Up filters leaves the smallest numbers, which suits screen content well.
-fn encode_png(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
+pub(crate) fn encode_png(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
     let stride = w * 3;
     let mut filtered = Vec::with_capacity((stride + 1) * h);
     let mut sub = vec![0u8; stride];

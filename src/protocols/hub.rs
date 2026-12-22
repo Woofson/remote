@@ -615,8 +615,9 @@ impl Hub {
             Message::Binary(_) if !control => return,
             // The microphone (#37) is the owner's: a guest's sound never reaches the session.
             Message::Binary(b) if b.first() == Some(&0x11) => return,
-            // Only the owner's browser paces the picture (#40).
+            // Only the owner's browser paces the picture (#40) and the video (#52).
             Message::Binary(b) if b.first() == Some(&picture::PACKET_ACK) => return,
+            Message::Binary(b) if b.first() == Some(&crate::protocols::rdp_client::graphics::PACKET_VIDEO_DECODED) => return,
             Message::Binary(_) => {}
             _ => return,
         }

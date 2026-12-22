@@ -2941,6 +2941,8 @@ pub struct WsQuery {
     pub kbd: Option<String>,
     /// Web apps (#44): 1 when the user's Remote theme is dark.
     pub dark: Option<u8>,
+    /// Remote desktops (#52): 1 when the browser can play H.264 video.
+    pub video: Option<u8>,
 }
 
 pub async fn ws_tunnel_handler(
@@ -3391,6 +3393,10 @@ pub async fn ws_tunnel_handler(
                     app_launcher: app_program.is_some().then_some(app_launcher).flatten(),
                     app_program,
                     app_folder,
+                    // Recordings keep pictures, so a recorded session stays without video for now.
+                    video: query.video == Some(1) && !must_record,
+                    internet: crate::protocols::hub::PictureMode::from_settings(&conn_rec.settings_json)
+                        == crate::protocols::hub::PictureMode::Internet,
                 };
                 handle_rdp_session(socket, params).await;
             }

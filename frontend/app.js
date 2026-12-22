@@ -2715,10 +2715,11 @@ function connectToTarget(connectionId, opts = {}) {
   wsBase.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = conn.shareToken
     ? `${new URL(`ws/share/${encodeURIComponent(conn.shareToken)}`, wsBase.href.replace(/ws\/tunnel\/$/, '')).href}?token=${encodeURIComponent(state.jwtToken)}`
-    : `${wsBase.href}${conn.id}?token=${encodeURIComponent(state.jwtToken)}&width=${initW}&height=${initH}&cols=${cols}&rows=${rows}${conn.protocol === 'rdp' ? `&kbd=${encodeURIComponent(effectivePaneKbdLayout(paneIndex))}` : ''}${conn.protocol === 'web' ? `&dark=${remoteIsDark() ? 1 : 0}` : ''}`;
+    : `${wsBase.href}${conn.id}?token=${encodeURIComponent(state.jwtToken)}&width=${initW}&height=${initH}&cols=${cols}&rows=${rows}${conn.protocol === 'rdp' ? `&kbd=${encodeURIComponent(effectivePaneKbdLayout(paneIndex))}${videoPlayback.ok ? '&video=1' : ''}` : ''}${conn.protocol === 'web' ? `&dark=${remoteIsDark() ? 1 : 0}` : ''}`;
 
   const ws = new WebSocket(wsUrl);
   ws.binaryType = 'arraybuffer';
+  pane.graphicsScreen = null;
   pane.socket = ws;
 
   const startTime = Date.now();
@@ -3099,6 +3100,310 @@ function setupTerminalProtocol(pane, ws, bodyEl) {
   }, 100);
 }
 
+// Video from Windows (#52): whether this browser can play H.264. Browsers offer the video
+// decoder on secure (HTTPS) pages only; elsewhere desktops keep the picture updates.
+const videoPlayback = { ok: false };
+if (window.isSecureContext && typeof VideoDecoder !== 'undefined') {
+  VideoDecoder.isConfigSupported({ codec: 'avc1.640028', optimizeForLatency: true })
+    .then((r) => { videoPlayback.ok = !!(r && r.supported); })
+    .catch(() => {});
+}
+
+/**
+ * Video from Windows (#52): the browser builds the screen from Windows' graphics commands,
+ * which Remote sends in order as [0x07, command*]. The picture formats arrive already
+ * decoded; the video arrives as Windows sent it and is decoded here, by the device's own
+ * video decoder. Each decoded picture is answered with [0x13, seq, width, height], so
+ * Windows never runs ahead of what this browser can show.
+ */
+function createGraphicsScreen(ws, canvas, ctx, frameArrived) {
+  const surfaces = new Map(); // id -> { c, x, w, h, ox, oy, mapped, dirty }
+  const cache = new Map(); // slot -> canvas
+  const frames = []; // decoded pictures not yet drawn, oldest first: { tag, frame }
+  let waiting = []; // pictures given to the decoder and not yet out, in order
+  let decoder = null;
+  let codec = '';
+  let needKey = true;
+  let lastRestart = 0;
+
+  const makeCanvas = (w, h) => {
+    if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h);
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    return c;
+  };
+  const markDirty = (s, l, t, r, b) => {
+    if (!s.dirty) s.dirty = [l, t, r, b];
+    else s.dirty = [Math.min(s.dirty[0], l), Math.min(s.dirty[1], t), Math.max(s.dirty[2], r), Math.max(s.dirty[3], b)];
+  };
+  const markAll = () => surfaces.forEach((s) => { s.dirty = [0, 0, s.w, s.h]; });
+
+  const answer = (seq, w, h) => {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    const b = new DataView(new ArrayBuffer(9));
+    b.setUint8(0, 0x13);
+    b.setUint32(1, seq, false);
+    b.setUint16(5, w, false);
+    b.setUint16(7, h, false);
+    ws.send(b.buffer);
+  };
+  // The video can only go on from a key frame: ask Windows to start over (not too often).
+  const restart = () => {
+    const now = Date.now();
+    if (now - lastRestart < 3000 || ws.readyState !== WebSocket.OPEN) return;
+    lastRestart = now;
+    ws.send(JSON.stringify({ type: 'video_restart' }));
+  };
+  const dropFrames = () => { while (frames.length) frames.shift().frame.close(); };
+  const failWaiting = () => { waiting.forEach((seq) => answer(seq, 0, 0)); waiting = []; };
+
+  const newDecoder = () => {
+    if (decoder && decoder.state !== 'closed') try { decoder.close(); } catch (e) {}
+    decoder = new VideoDecoder({
+      output: (frame) => {
+        const seq = frame.timestamp;
+        waiting = waiting.filter((s) => s !== seq);
+        frames.push({ tag: seq & 0xff, frame });
+        // Pictures Windows never asks to draw are let go of, so video memory is not held.
+        while (frames.length > 16) frames.shift().frame.close();
+        answer(seq, Math.max(frame.codedWidth, frame.displayWidth), Math.max(frame.codedHeight, frame.displayHeight));
+      },
+      error: () => {
+        decoder = null;
+        codec = '';
+        needKey = true;
+        failWaiting();
+        restart();
+      },
+    });
+  };
+
+  // H.264 as start-code separated units (Annex B); length-prefixed input is converted.
+  const toAnnexB = (d) => {
+    if (d.length >= 4 && d[0] === 0 && d[1] === 0 && (d[2] === 1 || (d[2] === 0 && d[3] === 1))) return d;
+    const parts = [];
+    let at = 0;
+    let total = 0;
+    while (at + 4 <= d.length) {
+      const n = ((d[at] << 24) | (d[at + 1] << 16) | (d[at + 2] << 8) | d[at + 3]) >>> 0;
+      at += 4;
+      if (at + n > d.length) break;
+      parts.push(d.subarray(at, at + n));
+      total += n + 4;
+      at += n;
+    }
+    const out = new Uint8Array(total);
+    let o = 0;
+    for (const p of parts) { out.set([0, 0, 0, 1], o); out.set(p, o + 4); o += p.length + 4; }
+    return out;
+  };
+  // Units in the stream: [type, start] for each.
+  const units = (d) => {
+    const found = [];
+    for (let i = 0; i + 3 < d.length; i++) {
+      if (d[i] === 0 && d[i + 1] === 0 && d[i + 2] === 1) {
+        found.push([d[i + 3] & 0x1f, i + 3]);
+        i += 3;
+      }
+    }
+    return found;
+  };
+  const hex2 = (v) => v.toString(16).padStart(2, '0');
+
+  function decodeVideo(seq, raw) {
+    if (typeof VideoDecoder === 'undefined') return; // a viewer whose browser cannot play it
+    const data = toAnnexB(raw);
+    const nal = units(data);
+    const key = nal.some(([t]) => t === 5);
+    const sps = nal.find(([t]) => t === 7);
+    if (sps && sps[1] + 3 < data.length) {
+      const want = `avc1.${hex2(data[sps[1] + 1])}${hex2(data[sps[1] + 2])}${hex2(data[sps[1] + 3])}`;
+      if (!decoder || want !== codec) {
+        try {
+          if (!decoder) newDecoder();
+          decoder.configure({
+            codec: want,
+            optimizeForLatency: true,
+            // As MS-RDPEGFX specifies for this video, whatever the stream itself says.
+            colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: true },
+          });
+          codec = want;
+        } catch (e) {
+          decoder = null;
+          codec = '';
+        }
+      }
+    }
+    if (!decoder || decoder.state !== 'configured' || (needKey && !key)) {
+      answer(seq, 0, 0);
+      restart();
+      return;
+    }
+    needKey = false;
+    waiting.push(seq);
+    try {
+      decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: seq, data }));
+    } catch (e) {
+      waiting = waiting.filter((s) => s !== seq);
+      answer(seq, 0, 0);
+      needKey = true;
+      restart();
+    }
+  }
+
+  function paintVideo(s, tag, sx, sy, x, y, w, h) {
+    while (frames.length && frames[0].tag !== tag) frames.shift().frame.close();
+    if (!frames.length) return;
+    s.x.drawImage(frames[0].frame, sx, sy, w, h, x, y, w, h);
+    markDirty(s, x, y, x + w, y + h);
+  }
+
+  // Show what changed on the surfaces that are on the screen.
+  function present() {
+    let drew = false;
+    surfaces.forEach((s) => {
+      if (!s.mapped || !s.dirty) return;
+      const [l, t, r, b] = s.dirty;
+      s.dirty = null;
+      const w = Math.min(r, s.w) - l;
+      const h = Math.min(b, s.h) - t;
+      if (w <= 0 || h <= 0) return;
+      ctx.drawImage(s.c, l, t, w, h, s.ox + l, s.oy + t, w, h);
+      drew = true;
+    });
+    if (drew) frameArrived();
+  }
+
+  async function handle(buf) {
+    const dv = new DataView(buf);
+    const u8 = new Uint8Array(buf);
+    const end = buf.byteLength;
+    let at = 1;
+    const r16 = () => { const v = dv.getUint16(at, false); at += 2; return v; };
+    const r32 = () => { const v = dv.getUint32(at, false); at += 4; return v; };
+    while (at < end) {
+      const op = u8[at++];
+      switch (op) {
+        case 0x01: // start over
+          dropFrames();
+          surfaces.clear();
+          cache.clear();
+          waiting = [];
+          needKey = true;
+          break;
+        case 0x02: // screen size changed
+          at += 4;
+          markAll();
+          break;
+        case 0x03: { // create surface
+          const id = r16(); const w = r16(); const h = r16();
+          const c = makeCanvas(w, h);
+          surfaces.set(id, { c, x: c.getContext('2d'), w, h, ox: 0, oy: 0, mapped: false, dirty: null });
+          break;
+        }
+        case 0x04: surfaces.delete(r16()); break;
+        case 0x05: { // show surface at
+          const s = surfaces.get(r16()); const x = r16(); const y = r16();
+          if (s) { s.ox = x; s.oy = y; s.mapped = true; s.dirty = [0, 0, s.w, s.h]; }
+          break;
+        }
+        case 0x06: { // solid fill
+          const s = surfaces.get(r16());
+          const color = `rgb(${u8[at]},${u8[at + 1]},${u8[at + 2]})`;
+          at += 3;
+          const n = r16();
+          for (let i = 0; i < n; i++) {
+            const l = r16(); const t = r16(); const r = r16(); const b = r16();
+            if (s && r > l && b > t) { s.x.fillStyle = color; s.x.fillRect(l, t, r - l, b - t); markDirty(s, l, t, r, b); }
+          }
+          break;
+        }
+        case 0x07: { // copy between surfaces
+          const src = surfaces.get(r16()); const dst = surfaces.get(r16());
+          const l = r16(); const t = r16(); const w = r16() - l; const h = r16() - t;
+          const n = r16();
+          for (let i = 0; i < n; i++) {
+            const x = r16(); const y = r16();
+            if (src && dst && w > 0 && h > 0) { dst.x.drawImage(src.c, l, t, w, h, x, y, w, h); markDirty(dst, x, y, x + w, y + h); }
+          }
+          break;
+        }
+        case 0x08: { // surface to cache
+          const s = surfaces.get(r16()); const slot = r16();
+          const l = r16(); const t = r16(); const w = r16() - l; const h = r16() - t;
+          if (s && w > 0 && h > 0) {
+            const c = makeCanvas(w, h);
+            c.getContext('2d').drawImage(s.c, l, t, w, h, 0, 0, w, h);
+            cache.set(slot, c);
+          }
+          break;
+        }
+        case 0x09: { // cache to surface
+          const c = cache.get(r16()); const s = surfaces.get(r16());
+          const n = r16();
+          for (let i = 0; i < n; i++) {
+            const x = r16(); const y = r16();
+            if (c && s) { s.x.drawImage(c, x, y); markDirty(s, x, y, x + c.width, y + c.height); }
+          }
+          break;
+        }
+        case 0x0a: cache.delete(r16()); break;
+        case 0x0b: { // bitmap
+          const s = surfaces.get(r16());
+          const x = r16(); const y = r16(); const w = r16(); const h = r16();
+          const kind = u8[at++];
+          const len = r32();
+          const from = at;
+          at += len;
+          if (!s || at > end) break;
+          if (kind === 1) {
+            try {
+              const bm = await createImageBitmap(new Blob([u8.subarray(from, from + len)], { type: 'image/png' }),
+                { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+              s.x.drawImage(bm, x, y);
+              bm.close();
+            } catch (e) {}
+          } else if (len >= w * h * 4) {
+            s.x.putImageData(new ImageData(new Uint8ClampedArray(buf, from, w * h * 4), w, h), x, y);
+          }
+          markDirty(s, x, y, x + w, y + h);
+          break;
+        }
+        case 0x0c: { // video data
+          const seq = r32(); const len = r32();
+          const data = u8.slice(at, at + len);
+          at += len;
+          decodeVideo(seq, data);
+          break;
+        }
+        case 0x0d: { // draw part of a decoded picture
+          const s = surfaces.get(r16());
+          const tag = u8[at++];
+          const sx = r16(); const sy = r16(); const x = r16(); const y = r16(); const w = r16(); const h = r16();
+          if (s) paintVideo(s, tag, sx, sy, x, y, w, h);
+          break;
+        }
+        case 0x0e: // the video starts over at its next key frame
+          dropFrames();
+          waiting = [];
+          needKey = true;
+          break;
+        case 0x0f: present(); break;
+        default: return; // unknown: the rest cannot be read
+      }
+    }
+  }
+
+  function close() {
+    dropFrames();
+    if (decoder && decoder.state !== 'closed') try { decoder.close(); } catch (e) {}
+    decoder = null;
+  }
+
+  return { handle, close };
+}
+
 function setupGraphicsProtocol(pane, ws, bodyEl) {
   const canvas = document.createElement('canvas');
   canvas.className = 'pane-canvas';
@@ -3319,7 +3624,14 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
       const dv = new DataView(e.data);
       const type = dv.getUint8(0);
 
-      if (type === 0x05) {
+      if (type === 0x07) {
+        // Video from Windows (#52): the screen is built here from Windows' commands.
+        if (!pane.graphicsScreen) {
+          pane.graphicsScreen = createGraphicsScreen(ws, canvas, ctx, frameArrived);
+          ws.addEventListener('close', () => pane.graphicsScreen && pane.graphicsScreen.close());
+        }
+        return pane.graphicsScreen.handle(e.data);
+      } else if (type === 0x05) {
         return drawCompressedUpdate(e.data);
       } else if (type === 0x06) {
         // Web app (#44): one whole picture of the page, as JPEG.

@@ -67,6 +67,8 @@ pub enum RdpOutputEvent {
     },
     PointerBitmap(Arc<DecodedPointer>),
     Terminated(SessionResult<GracefulDisconnectReason>),
+    /// Remote addition (#52): graphics commands and video for the browser, one ready packet.
+    Graphics(Vec<u8>),
 }
 
 #[derive(Debug)]
@@ -94,6 +96,10 @@ pub enum RdpInputEvent {
     RefreshScreen,
     /// Remote addition (#11): bring back the minimised windows of a RemoteApp session.
     RestoreAppWindows,
+    /// Remote addition (#52): the browser decoded video picture `seq` (its size), or could not.
+    VideoDecoded { seq: u32, size: Option<(u16, u16)> },
+    /// Remote addition (#52): the browser lost the video; start the graphics channel over.
+    VideoRestart,
     /// Remote addition (#50): the app bar acts on one window.
     AppWindow { id: u32, action: AppWindowAction },
     /// Remote addition (#50): start another program in this RemoteApp session.
@@ -206,8 +212,7 @@ impl RdpClient {
                 &self.output_event_sender,
                 &mut self.input_event_receiver,
                 self.config.fake_events_interval,
-                self.config.channels.remote_app,
-                self.config.channels.remote_app_windows.clone(),
+                &self.config.channels,
             )
             .await
             {
@@ -264,7 +269,10 @@ fn build_connector(
         .with_dynamic_channel(EchoClient::new());
     // Remote addition (#52): the graphics pipeline; ActiveStage paints it into the session picture.
     if config.channels.graphics_pipeline {
-        drdynvc = drdynvc.with_dynamic_channel(super::graphics::client());
+        drdynvc = match &config.channels.graphics_video {
+            Some(link) => drdynvc.with_dynamic_channel(super::graphics::video_client(link.clone())),
+            None => drdynvc.with_dynamic_channel(super::graphics::client()),
+        };
     }
 
     // Attach DVC pipe proxies.
@@ -833,9 +841,11 @@ async fn active_session(
     output_event_sender: &mpsc::Sender<RdpOutputEvent>,
     input_event_receiver: &mut mpsc::UnboundedReceiver<RdpInputEvent>,
     fake_events_interval: Option<Duration>,
-    remote_app: bool,
-    windows_hook: Option<super::config::AppWindowsHook>,
+    channels: &super::config::ChannelConfig,
 ) -> SessionResult<RdpControlFlow> {
+    let remote_app = channels.remote_app;
+    let windows_hook = channels.remote_app_windows.clone();
+    let video = channels.graphics_video.clone();
     let (mut reader, mut writer) = split_tokio_framed(framed);
     // Remote addition (#11): in a RemoteApp session, blank the picture outside the app's windows.
     let mut windows = remote_app.then(super::rail_windows::WindowTracker::new);
@@ -876,6 +886,10 @@ async fn active_session(
 
     // Remote change: the screen size the browser side last got; a new size sends everything.
     let mut sent_size = (0u16, 0u16);
+    // Remote addition (#52): while the browser decodes video, the graphics channel is checked
+    // regularly, so a picture the browser never answers for is given up in time.
+    let mut video_tick = tokio::time::interval(Duration::from_millis(50));
+    video_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // Where the pointer was when the picture around it was last sent (app sessions keep a
     // small area around it unblanked).
     let mut blanked_pointer = last_mouse_pos;
@@ -906,11 +920,11 @@ async fn active_session(
                     Some(frames) => {
                         let mut outs = Vec::new();
                         for f in frames {
-                            outs.extend(active_stage.process(&mut image, action, &f, reader.last_read_at())?);
+                            outs.extend(active_stage.process(&mut image, action, &f, Some(monotonic_now()))?);
                         }
                         outs
                     }
-                    None => match active_stage.process(&mut image, action, &payload, reader.last_read_at()) {
+                    None => match active_stage.process(&mut image, action, &payload, Some(monotonic_now())) {
                         Ok(o) => o,
                         Err(e) => {
                             debug!(?action, len = payload.len(), head = %hex::encode(&payload[..payload.len().min(96)]), "Frame the session could not read");
@@ -1086,6 +1100,22 @@ async fn active_session(
                         active_stage.encode_static(&mut frame, ShareDataPdu::SuppressOutput(SuppressOutputPdu { desktop_rect }))?;
                         vec![ActiveStageOutput::ResponseFrame(frame.into_inner())]
                     }
+                    RdpInputEvent::VideoDecoded { seq, size } => match video.as_ref() {
+                        Some(link) => {
+                            link.decoded(seq, size);
+                            active_stage.poll_graphics_pipeline(&mut image, monotonic_now())?
+                        }
+                        None => Vec::new(),
+                    },
+                    // With video, a fresh start of the graphics channel also clears the cache and
+                    // starts the video at a key frame, for every browser watching (#52).
+                    RdpInputEvent::VideoRestart | RdpInputEvent::RefreshScreen
+                        if video.is_some() && graphics_restart_possible(&mut active_stage) =>
+                    {
+                        info!("Graphics pipeline: starting over for a fresh picture");
+                        graphics_restart(&mut active_stage)?
+                    }
+                    RdpInputEvent::VideoRestart => Vec::new(),
                     RdpInputEvent::RefreshScreen => {
                         use ironrdp_pdu::geometry::InclusiveRectangle;
                         use ironrdp_pdu::rdp::headers::ShareDataPdu;
@@ -1106,6 +1136,9 @@ async fn active_session(
                         vec![ActiveStageOutput::ResponseFrame(frame)]
                     }
                 }
+            }
+            _ = video_tick.tick(), if video.as_ref().is_some_and(|l| l.waiting()) => {
+                active_stage.poll_graphics_pipeline(&mut image, monotonic_now())?
             }
             _ = cleanup_interval.tick() => {
                 // Drive clipboard lock timeout cleanup.
@@ -1267,6 +1300,31 @@ async fn active_session(
             }
         }
 
+        // Remote addition (#52): with video the browser builds the screen from the commands;
+        // the picture is only used for its size.
+        if let Some(link) = video.as_ref() {
+            let (width, height) = (image.width(), image.height());
+            if sent_size != (width, height) {
+                sent_size = (width, height);
+                output_event_sender
+                    .send(RdpOutputEvent::Image {
+                        buffer: Vec::new(),
+                        width: NonZeroU16::new(width).ok_or_else(|| ironrdp_session::general_err!("width is zero"))?,
+                        height: NonZeroU16::new(height).ok_or_else(|| ironrdp_session::general_err!("height is zero"))?,
+                        area: (0, 0, 0, 0),
+                    })
+                    .await
+                    .map_err(|e| ironrdp_session::custom_err!("output_event_sender", e))?;
+            }
+            if let Some(pkt) = link.take_packet() {
+                output_event_sender
+                    .send(RdpOutputEvent::Graphics(pkt))
+                    .await
+                    .map_err(|e| ironrdp_session::custom_err!("output_event_sender", e))?;
+            }
+            continue;
+        }
+
         // Remote change: send only the part of the picture that changed, not the whole screen.
         let (width, height) = (image.width(), image.height());
         if sent_size != (width, height) {
@@ -1320,6 +1378,42 @@ async fn active_session(
     };
 
     Ok(RdpControlFlow::TerminatedGracefully(disconnect_reason))
+}
+
+/// Remote addition (#52): one clock for everything handed to the graphics channel, so its
+/// waiting times compare readings from the same start.
+fn monotonic_now() -> ironrdp_core::MonotonicInstant {
+    static EPOCH: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+    ironrdp_core::MonotonicInstant::from_millis(u64::try_from(EPOCH.elapsed().as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Remote addition (#52): whether the graphics channel can start over within the session
+/// (channel versions 10.3 to 10.7, once Windows confirmed one).
+fn graphics_restart_possible(active_stage: &mut ironrdp_session::ActiveStage) -> bool {
+    use ironrdp_egfx::pdu::CapabilitySet as C;
+    active_stage
+        .get_dvc::<ironrdp_egfx::client::GraphicsPipelineClient>()
+        .and_then(|gfx| gfx.processor().negotiated_capabilities().cloned())
+        .is_some_and(|caps| {
+            matches!(caps, C::V10_3 { .. } | C::V10_4 { .. } | C::V10_5 { .. } | C::V10_6 { .. } | C::V10_6Err { .. } | C::V10_7 { .. })
+        })
+}
+
+/// Remote addition (#52): start the graphics channel over: Windows clears the surfaces and the
+/// cache on both sides, then draws everything anew, the video from a key frame.
+fn graphics_restart(active_stage: &mut ironrdp_session::ActiveStage) -> SessionResult<Vec<ActiveStageOutput>> {
+    let Some(mut gfx) = active_stage.get_dvc_mut::<ironrdp_egfx::client::GraphicsPipelineClient>() else {
+        return Ok(Vec::new());
+    };
+    let channel_id = gfx.channel_id();
+    let Some(pdu) = gfx.processor_mut().request_protocol_reset() else {
+        return Ok(Vec::new());
+    };
+    let messages: Vec<ironrdp_dvc::DvcMessage> = vec![Box::new(pdu)];
+    let messages = ironrdp_dvc::encode_dvc_messages(channel_id, messages, ironrdp_svc::ChannelFlags::empty())
+        .map_err(|e| ironrdp_session::custom_err!("graphics restart", e))?;
+    let frame = active_stage.encode_dvc_messages(messages)?;
+    Ok(vec![ActiveStageOutput::ResponseFrame(frame)])
 }
 
 #[cfg(test)]

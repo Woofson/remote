@@ -53,6 +53,11 @@ pub struct RdpConnectionParams {
     pub app_launcher: Option<AppLauncher>,
     /// Legacy RDP (#42): the old RC4 security of Windows XP and Server 2003 (no TLS, no NLA).
     pub legacy_security: bool,
+    /// Video (#52): the browser can play H.264 and the session is not recorded, so Windows may
+    /// send video, which goes to the browser as it is.
+    pub video: bool,
+    /// The connection's network setting is "internet": larger pictures go compressed.
+    pub internet: bool,
 }
 
 /// Checks an app connection the browser wants started in the running session (#50): its
@@ -620,6 +625,12 @@ pub async fn handle_rdp_session(socket: WebSocket, params: RdpConnectionParams) 
         .with_static_channel(move |_props| {
             Some(ironrdp_cliprdr::Cliprdr::new(Box::new(backend_for_factory.clone())))
         });
+    // Video (#52): Windows may send H.264, which goes to the browser as it is (desktops only).
+    let video = params.video && !params.legacy_security && params.app_program.is_none();
+    if video {
+        info!("RDP Gateway: the browser plays video; offering it to Windows");
+        config_builder = config_builder.with_graphics_video(super::rdp_client::graphics::VideoLink::new(params.internet));
+    }
 
     // Single app (#11): a RemoteApp session that starts one program instead of the desktop.
     if let Some(program) = params.app_program.as_deref() {
@@ -889,6 +900,12 @@ pub async fn handle_rdp_session(socket: WebSocket, params: RdpConnectionParams) 
                                 Err(e) => warn!("Microphone: could not pack sound: {}", e),
                             }
                         }
+                    } else if packet_type == super::rdp_client::graphics::PACKET_VIDEO_DECODED && data.len() >= 9 {
+                        // Video (#52): [0x13, seq: u32, width: u16, height: u16], 0 x 0 when not decoded.
+                        let seq = u32::from_be_bytes([data[1], data[2], data[3], data[4]]);
+                        let (w, h) = (u16::from_be_bytes([data[5], data[6]]), u16::from_be_bytes([data[7], data[8]]));
+                        let size = (w > 0 && h > 0).then_some((w, h));
+                        let _ = input_sender_rx.send(RdpInputEvent::VideoDecoded { seq, size });
                     } else if packet_type == 0x02 && data.len() >= 6 {
                         // Pointer event: [0x02, mask: u8, x: u16 (be), y: u16 (be)]
                         let mask = data[1];
@@ -998,6 +1015,9 @@ pub async fn handle_rdp_session(socket: WebSocket, params: RdpConnectionParams) 
                                     physical_size: None,
                                 });
                             }
+                        } else if msg_type == Some("video_restart") {
+                            // Video (#52): the browser lost the video and needs a fresh start.
+                            let _ = input_sender_rx.send(RdpInputEvent::VideoRestart);
                         } else if msg_type == Some("refresh") {
                             // A viewer joined a shared session (#32): redraw everything once.
                             let _ = input_sender_rx.send(RdpInputEvent::RefreshScreen);
@@ -1324,6 +1344,12 @@ async fn process_and_send_frame(
                             }
                         }
                         break 'events;
+                    }
+                    // Video (#52): graphics commands for the browser, as they are.
+                    RdpOutputEvent::Graphics(pkt) => {
+                        if ws_out_tx_events.send(Message::Binary(pkt)).await.is_err() {
+                            break 'events;
+                        }
                     }
                     _ => {}
                 }

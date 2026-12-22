@@ -220,6 +220,9 @@ pub struct ChannelConfig {
     /// Remote addition (#52): offer the graphics pipeline (MS-RDPEGFX). See `graphics`.
     pub graphics_pipeline: bool,
 
+    /// Remote addition (#52): with the graphics pipeline, video passed to the browser.
+    pub graphics_video: Option<std::sync::Arc<super::graphics::VideoLink>>,
+
     /// Remote addition (#11, #50): told about the app's windows (names, minimised, active,
     /// icons) for the app bar in the browser, as there is no taskbar.
     pub remote_app_windows: Option<AppWindowsHook>,
@@ -272,6 +275,7 @@ impl Default for ChannelConfig {
             audio_capture: false,
             remote_app: false,
             graphics_pipeline: false,
+            graphics_video: None,
             remote_app_windows: None,
             legacy_security: false,
         }
@@ -998,6 +1002,14 @@ impl ConfigBuilder {
     #[must_use]
     pub fn with_graphics_pipeline(mut self, enabled: bool) -> Self {
         self.channels.graphics_pipeline = enabled;
+        self
+    }
+
+    /// Remote addition (#52): with the graphics pipeline, ask Windows for video too and pass it
+    /// to the browser through `link`.
+    #[must_use]
+    pub fn with_graphics_video(mut self, link: std::sync::Arc<super::graphics::VideoLink>) -> Self {
+        self.channels.graphics_video = Some(link);
         self
     }
 

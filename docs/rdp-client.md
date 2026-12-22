@@ -147,8 +147,9 @@ caches); `ironrdp-session` decodes them into the same session image, so the pict
 path, recording and session sharing are unchanged. A resize completes through the
 pipeline's graphics reset instead of a reactivation.
 
-- Video is not offered yet: every capability set carries `AVC_DISABLED` and there is no
-  H.264 decoder. The small cache (16 MB) is asked for, to keep each session light.
+- Without video (the browser cannot play it, or the session is recorded) every capability
+  set carries `AVC_DISABLED`. The small cache (16 MB) is asked for, to keep each session
+  light. Video is described below.
 - Used for desktops only. Legacy RDP (XP, Server 2003) has no pipeline; single apps stay
   on the classic updates for now, as Windows sends each app window as its own surface
   there (`WindowSurfaceUpdates`).
@@ -161,6 +162,40 @@ pipeline's graphics reset instead of a reactivation.
   | Start menu, idle       | about equal   | 0.7 MB → 0.06 MB| +30 MB         |
 
   The browser got slightly more pictures in the same time (smoother movement).
+
+### Video to the browser
+
+When the browser can play H.264 (`VideoDecoder`, which browsers offer on HTTPS pages and on
+`localhost` only), it opens the session with `video=1`, and Remote offers Windows the same
+channel versions with video allowed (`offered_video_capabilities`). Recorded sessions stay
+without video for now. Windows decides on its own when to use video: for moving content
+(a playing video, an animation) it switches the screen to H.264, and for text and windows
+it goes back to its picture formats.
+
+Since Windows also copies and caches parts of the screen that video painted, the browser
+builds the screen itself while video is on (`createGraphicsScreen` in `frontend/app.js`):
+
+- `BrowserGraphics` records every graphics command in order (surfaces, fills, copies,
+  cache, bitmaps already decoded by the library, end of frame), and the session loop sends
+  them as one packet `[0x07, command*]` per round. The command layout is in `graphics.rs`.
+- `BrowserDecoder` hands the library's H.264 data to the browser untouched and answers
+  "pending". The browser decodes it and answers `[0x13, seq, width, height]`; only then
+  does the library paint the picture and acknowledge the frame to Windows, so Windows never
+  runs ahead of the browser. The picture the library paints is a placeholder whose pixels
+  name their picture and position, so the parts it cuts out tell the browser what to draw.
+- A browser that loses the video (decode error, no key frame) asks for `video_restart`;
+  Remote then restarts the graphics channel (versions 10.3 to 10.7), which clears both
+  sides and starts the video from a key frame. A viewer joining a shared session gets the
+  same fresh start.
+- In internet mode, larger bitmaps go as PNG; the video itself is not repacked.
+
+Measured on Windows 11 without a graphics card (release builds, 1600x900 window, an
+animation playing for 20 s, LAN mode):
+
+| | Server CPU | From Windows | To the browser |
+|---|---|---|---|
+| Pictures (graphics channel, no video) | 77% | 18.8 MB | 2,704 MB |
+| Video to the browser | 13% | 5.7 MB | 5.6 MB |
 
 ## Syncing with a new upstream release
 

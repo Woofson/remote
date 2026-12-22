@@ -34,7 +34,7 @@ mod bitmap_stride;
 /// Kerberos network client on Remote's own HTTP client (library update, #52).
 mod network;
 /// Remote addition (#52): the graphics pipeline channel.
-mod graphics;
+pub mod graphics;
 #[cfg(all(windows, all()))]
 mod clipboard;
 
