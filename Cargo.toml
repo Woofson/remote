@@ -1,6 +1,6 @@
 [package]
 name = "remoted"
-version = "0.35.0"
+version = "0.35.1"
 edition = "2021"
 authors = ["Bolt J Woofson <labs@boop.no>"]
 description = "Web gateway and small VDI: RDP, VNC, SSH, Telnet, local shells and LAN web apps in the browser, with a Home page, single Windows apps and virtual machines that start on demand, in one Rust binary"
@@ -78,32 +78,31 @@ dirs = "5.0"
 open = "5.3"
 async-trait = "0.1"
 urlencoding = "2.1"
-# RDP client engine adapted from ironrdp-client 0.1.0 lives in src/protocols/rdp_client
+# RDP client engine adapted from ironrdp-client 0.1.0 (ported to the IronRDP 0.14 series) lives in src/protocols/rdp_client
 # (see docs/rdp-client.md); these are its direct dependencies.
 anyhow = "1"
 url = "2"
 x509-cert = { version = "0.2", default-features = false, features = ["std"] }
 tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
-ironrdp-cfg = "0.1"
-ironrdp-propertyset = "0.1"
-ironrdp-displaycontrol = "0.8"
-ironrdp-dvc = "0.8"
-ironrdp-echo = "0.4"
-ironrdp-rdcleanpath = "0.2"
-ironrdp-cliprdr-native = "0.7"
-ironrdp-connector = "0.10.0"
-ironrdp-session = "0.11.0"
-ironrdp-pdu = "0.9.0"
-ironrdp-graphics = "0.9.0"
-ironrdp-async = "0.10.0"
-ironrdp-tls = { version = "0.2.2", features = ["rustls"] }
-ironrdp-tokio = { version = "0.10.0", features = ["reqwest"] }
-ironrdp-rdpdr = "0.7.0"
-ironrdp-rdpdr-native = "0.7.0"
-ironrdp-cliprdr = "0.7.0"
-ironrdp-rdpsnd = "0.9.0"
-ironrdp-svc = "0.8.0"
-ironrdp-core = "0.2.0"
+ironrdp-cfg = "0.5"
+ironrdp-propertyset = "0.1.1"
+ironrdp-displaycontrol = "0.12"
+ironrdp-dvc = "0.11"
+ironrdp-echo = "0.7"
+ironrdp-rdcleanpath = "0.3.1"
+ironrdp-connector = "0.14.0"
+ironrdp-session = "0.15.0"
+ironrdp-pdu = "0.12.0"
+ironrdp-graphics = "0.12.0"
+ironrdp-async = "0.14.0"
+ironrdp-tls = { version = "0.3.2", features = ["rustls"] }
+ironrdp-tokio = "0.14.0"
+ironrdp-rdpdr = "0.10.0"
+ironrdp-rdpdr-native = "0.10.0"
+ironrdp-cliprdr = "0.10.0"
+ironrdp-rdpsnd = "0.12.0"
+ironrdp-svc = "0.11.0"
+ironrdp-core = "0.3.1"
 smallvec = "1.16.0"
 rustls = { version = "0.23.43", default-features = false, features = ["aws_lc_rs", "ring", "std"] }
 ldap3 = { version = "0.12.1", default-features = false, features = ["tls-rustls-ring"] }

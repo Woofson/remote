@@ -111,6 +111,23 @@ impl PrintSink {
         Ok(vec![SvcMessage::from(pdu)])
     }
 
+    /// A write too large for the library to accept: the job is stopped, so its Close saves nothing.
+    pub fn reject_write(&mut self, req: DeviceIoRequest) -> PduResult<Vec<SvcMessage>> {
+        if let Some(job) = self.jobs.get_mut(&req.file_id) {
+            job.failed = true;
+            job.file = None;
+        }
+        Ok(vec![SvcMessage::from(RdpdrPdu::DeviceWriteResponse(DeviceWriteResponse {
+            device_io_reply: DeviceIoResponse::new(req, NtStatus::UNSUCCESSFUL),
+            length: 0,
+        }))])
+    }
+
+    /// The channel restarted: Windows forgot its open jobs, so they are dropped unfinished.
+    pub fn reset(&mut self) {
+        self.jobs.clear();
+    }
+
     fn open_job(&mut self) -> std::io::Result<u32> {
         std::fs::create_dir_all(&self.dir)?;
         let id = self.next_id;
@@ -327,6 +344,45 @@ mod tests {
             PRINTER_NAME.into(),
             MICROSOFT_PRINT_TO_PDF_DRIVER_NAME.into(),
         );
+        // Device channel setup, as Windows runs it (MS-RDPEFS 1.3.1): the library only passes on
+        // print jobs for a printer that Windows asked for and accepted.
+        let le16 = |v: u16| v.to_le_bytes();
+        let le32 = |v: u32| v.to_le_bytes();
+        let mut announce = vec![0x72, 0x44, 0x6E, 0x49]; // Server Announce Request
+        announce.extend(le16(1));
+        announce.extend(le16(0x000C));
+        announce.extend(le32(7));
+        rdpdr.process(&announce).unwrap();
+        let mut caps = vec![0x72, 0x44, 0x50, 0x53]; // Server Core Capability Request
+        caps.extend(le16(2));
+        caps.extend(le16(0));
+        caps.extend(le16(1)); // general capability: type, length, version
+        caps.extend(le16(44));
+        caps.extend(le32(2));
+        for v in [2u32, 0] {
+            caps.extend(le32(v)); // os type, os version
+        }
+        caps.extend(le16(1)); // protocol 1.12
+        caps.extend(le16(0x000C));
+        for v in [0xFFFFu32, 0, 7, 0, 0, 0] {
+            caps.extend(le32(v)); // io codes, extended PDUs (device remove, display name, logged on), flags
+        }
+        caps.extend(le16(2)); // printer capability
+        caps.extend(le16(8));
+        caps.extend(le32(1));
+        rdpdr.process(&caps).unwrap();
+        let mut confirm = vec![0x72, 0x44, 0x43, 0x43]; // Server Client ID Confirm
+        confirm.extend(le16(1));
+        confirm.extend(le16(0x000C));
+        confirm.extend(le32(7));
+        rdpdr.process(&confirm).unwrap();
+        let announced = rdpdr.process(&[0x72, 0x44, 0x4C, 0x55]).unwrap(); // User Logged On
+        assert!(!announced.is_empty(), "the printer is announced after logon");
+        let mut accepted = vec![0x72, 0x44, 0x72, 0x64]; // Device Announce Response: success
+        accepted.extend(le32(PRINTER_DEVICE_ID));
+        accepted.extend(le32(0));
+        rdpdr.process(&accepted).unwrap();
+
         let ioreq = |file_id: u32, major: u32, body: &[u8]| {
             let mut p = vec![0x72, 0x44, 0x52, 0x49]; // "rD" component, "IR" device I/O request
             for v in [PRINTER_DEVICE_ID, file_id, 1, major, 0] {

@@ -86,7 +86,7 @@ impl ironrdp_rdpsnd::client::RdpsndClientHandler for WebAudioBackend {
         &WEB_AUDIO_FORMATS
     }
 
-    fn wave(&mut self, _format_no: usize, _ts: u32, data: std::borrow::Cow<'_, [u8]>) {
+    fn wave(&mut self, _format: &AudioFormat, _ts: u32, data: std::borrow::Cow<'_, [u8]>) {
         let mut pkt = Vec::with_capacity(1 + data.len());
         pkt.push(AUDIO_PACKET);
         pkt.extend_from_slice(&data);

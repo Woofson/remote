@@ -105,6 +105,9 @@ fn device_io(req: &ServerDriveIoRequest) -> &DeviceIoRequest {
         ServerDriveIoRequest::DeviceWriteRequest(r) => &r.device_io_request,
         ServerDriveIoRequest::ServerDriveSetInformationRequest(r) => &r.device_io_request,
         ServerDriveIoRequest::ServerDriveLockControlRequest(r) => &r.device_io_request,
+        ServerDriveIoRequest::DeviceFlushBuffersRequest(r) => &r.device_io_request,
+        ServerDriveIoRequest::ServerDriveQuerySecurityRequest(r) => &r.device_io_request,
+        ServerDriveIoRequest::ServerDriveSetSecurityRequest(r) => &r.device_io_request,
     }
 }
 
@@ -146,6 +149,12 @@ fn deny(req: ServerDriveIoRequest, status: NtStatus) -> PduResult<Vec<SvcMessage
                 buffer: None,
             })
         }
+        ServerDriveIoRequest::ServerDriveSetSecurityRequest(r) => {
+            RdpdrPdu::ClientDriveSetSecurityResponse(ClientDriveSetSecurityResponse {
+                device_io_response: DeviceIoResponse::new(r.device_io_request, status),
+                length: 0,
+            })
+        }
         // Only the request kinds above are ever refused.
         _ => return Ok(Vec::new()),
     };
@@ -174,8 +183,33 @@ impl RdpdrBackend for GuardedDriveBackend {
         Ok(())
     }
 
-    fn handle_scard_call(&mut self, _req: DeviceControlRequest<ScardIoCtlCode>, _call: ScardCall) -> PduResult<()> {
+    fn reject_printer_write(&mut self, req: DeviceIoRequest) -> PduResult<Vec<SvcMessage>> {
+        match self.printer.as_mut() {
+            Some(p) => p.reject_write(req),
+            None => Ok(vec![SvcMessage::from(RdpdrPdu::DeviceWriteResponse(DeviceWriteResponse {
+                device_io_reply: DeviceIoResponse::new(req, NtStatus::NOT_SUPPORTED),
+                length: 0,
+            }))]),
+        }
+    }
+
+    fn reset(&mut self) -> PduResult<()> {
+        // Windows restarted the channel and forgot its open files and print jobs.
+        if let Some(p) = self.printer.as_mut() {
+            p.reset();
+        }
+        for drive in self.drives.values_mut() {
+            drive.inner.reset()?;
+        }
         Ok(())
+    }
+
+    fn handle_scard_call(
+        &mut self,
+        _req: DeviceControlRequest<ScardIoCtlCode>,
+        _call: ScardCall,
+    ) -> PduResult<Vec<SvcMessage>> {
+        Ok(Vec::new())
     }
 
     fn handle_drive_io_request(&mut self, req: ServerDriveIoRequest) -> PduResult<Vec<SvcMessage>> {
@@ -197,6 +231,9 @@ impl RdpdrBackend for GuardedDriveBackend {
             }
             ServerDriveIoRequest::ServerDriveQueryDirectoryRequest(r) => {
                 (!path_is_inside(&drive.base, &r.path)).then_some(("path outside the drive", NtStatus::NO_SUCH_FILE))
+            }
+            ServerDriveIoRequest::ServerDriveSetSecurityRequest(_) if drive.read_only => {
+                Some(("permission change on a read-only drive", NtStatus::ACCESS_DENIED))
             }
             ServerDriveIoRequest::DeviceWriteRequest(_) if drive.read_only => {
                 Some(("write on a read-only drive", NtStatus::ACCESS_DENIED))

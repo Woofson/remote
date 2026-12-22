@@ -938,7 +938,7 @@ impl ConfigBuilder {
     /// has no KDC proxy URL); `hostname` is derived from the client name and not stored separately.
     #[must_use]
     pub fn with_kerberos_config(mut self, cfg: ironrdp_connector::credssp::KerberosConfig) -> Self {
-        if let Some(url) = &cfg.kdc_proxy_url {
+        if let ironrdp_connector::credssp::KdcResolution::KdcUrl(Some(url)) = &cfg.kdc_resolution {
             self.properties.set_kdc_proxy_url(url.to_string());
         } else {
             self.properties.clear_kdc_proxy_url();
@@ -1117,7 +1117,7 @@ impl ConfigBuilder {
     pub fn with_dvc<P, F>(mut self, factory: F) -> Self
     where
         F: Fn(&PropertySet) -> Option<P> + Send + Sync + 'static,
-        P: ironrdp_dvc::DvcProcessor + 'static,
+        P: ironrdp_dvc::DvcClientProcessor + 'static,
     {
         let cb: DvcChannelFn = Arc::new(move |drdynvc, ps| {
             if let Some(processor) = factory(ps) {
@@ -1202,6 +1202,8 @@ impl ConfigBuilder {
             color_depth,
             lossy_compression: true,
             codecs,
+            // Drawing orders (MS-RDPEGDI) stay off, as before the library update.
+            drawing_orders: false,
         };
 
         // Resolve the granular transport selection into the bundled form, folding in the separately
@@ -1253,7 +1255,7 @@ impl ConfigBuilder {
             enable_credssp: self.enable_credssp.unwrap_or(true),
             keyboard_type: self
                 .keyboard_type
-                .unwrap_or(ironrdp_pdu::gcc::KeyboardType::IbmEnhanced),
+                .unwrap_or(ironrdp_pdu::gcc::KeyboardType::IBM_ENHANCED),
             keyboard_subtype: self.keyboard_subtype.unwrap_or(0),
             keyboard_layout: self.keyboard_layout.unwrap_or(0),
             keyboard_functional_keys_count: self.keyboard_functional_keys_count.unwrap_or(12),
@@ -1275,7 +1277,16 @@ impl ConfigBuilder {
             license_cache: None,
             enable_server_pointer: self.enable_server_pointer.unwrap_or(true),
             autologon: self.autologon.unwrap_or(false),
+            audio_playback_mode: Some(if self.enable_audio_playback.unwrap_or(true) {
+                ironrdp_connector::AudioPlaybackMode::Client
+            } else {
+                ironrdp_connector::AudioPlaybackMode::Disabled
+            }),
+            #[expect(deprecated, reason = "required field; ignored because audio_playback_mode is set")]
             enable_audio_playback: self.enable_audio_playback.unwrap_or(true),
+            // Remote sets the microphone flag itself (audio_capture.rs), see docs/rdp-client.md.
+            enable_audio_capture: false,
+            redirect_multiple_audio_devices: false,
             request_data: None,
             pointer_software_rendering: self.pointer_software_rendering.unwrap_or(false),
             multitransport_flags: None,
@@ -1284,6 +1295,21 @@ impl ConfigBuilder {
             timezone_info: TimezoneInfo::default(),
             alternate_shell: self.alternate_shell.unwrap_or_default(),
             work_dir: self.work_dir.unwrap_or_default(),
+            // Fields added in later library versions, set to what the earlier version sent.
+            monitor_layout: None,
+            monitor_extended_layout: None,
+            desktop_physical_size: None,
+            desktop_orientation: None,
+            device_scale_factor: None,
+            relative_mouse_input: false,
+            enable_standard_rdp_security: false,
+            connection_type: ironrdp_pdu::gcc::ConnectionType::Lan,
+            // RemoteApp is set up by Remote itself (audio_capture.rs, rdp_remote_app.rs).
+            remote_application_mode: false,
+            rail_support_level: ironrdp_pdu::rdp::capability_sets::RailSupportLevel::empty(),
+            dynamic_time_zone: None,
+            support_dyn_vc_gfx_protocol: false,
+            rdp_version: ironrdp_pdu::gcc::RdpVersion::V5_PLUS,
         };
 
         // To avoid easily leaking secrets, strip any known secret property before returning the resulting Config.
@@ -1545,7 +1571,7 @@ fn kerberos_config_from_properties(
     Url::parse(&kdc_proxy_url)
         .ok()
         .map(|url| ironrdp_connector::credssp::KerberosConfig {
-            kdc_proxy_url: Some(url),
+            kdc_resolution: ironrdp_connector::credssp::KdcResolution::KdcUrl(Some(url)),
             hostname: client_name.to_owned(),
         })
 }

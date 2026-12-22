@@ -137,6 +137,8 @@ impl AudioInputClient {
 
 ironrdp_core::impl_as_any!(AudioInputClient);
 
+impl ironrdp_dvc::DvcClientProcessor for AudioInputClient {}
+
 impl DvcProcessor for AudioInputClient {
     fn channel_name(&self) -> &str {
         CHANNEL_NAME

@@ -61,16 +61,19 @@ fn mcs_user_data_at(frame: &[u8]) -> Option<usize> {
     (data + len == frame.len()).then_some(data)
 }
 
-/// Capability set bodies (without the 4-byte header) for RemoteApp (MS-RDPERP 2.2.1.1).
+/// Capability sets for RemoteApp (MS-RDPERP 2.2.1.1).
 fn rail_capability_sets() -> [ironrdp_pdu::rdp::capability_sets::CapabilitySet; 2] {
-    use ironrdp_pdu::rdp::capability_sets::CapabilitySet;
-    // RailSupportLevel: TS_RAIL_LEVEL_SUPPORTED, and DOCKED_LANGBAR_SUPPORTED so Windows does
-    // not show its floating language bar (the client asks for it hidden).
-    let rail = 0x0000_0003u32.to_le_bytes().to_vec();
-    // WndSupportLevel TS_WINDOW_LEVEL_SUPPORTED, NumIconCaches 3, NumIconCacheEntries 12.
-    let mut window = 0x0000_0001u32.to_le_bytes().to_vec();
-    window.push(3);
-    window.extend_from_slice(&12u16.to_le_bytes());
+    use ironrdp_pdu::rdp::capability_sets::{CapabilitySet, Rail, RailSupportLevel, WindowList, WindowSupportLevel};
+    // TS_RAIL_LEVEL_SUPPORTED, and DOCKED_LANGBAR_SUPPORTED so Windows does not show its
+    // floating language bar (the client asks for it hidden).
+    let rail = Rail {
+        support_level: RailSupportLevel::SUPPORTED | RailSupportLevel::DOCKED_LANGBAR_SUPPORTED,
+    };
+    let window = WindowList {
+        support_level: WindowSupportLevel::Supported,
+        num_icon_caches: 3,
+        num_icon_cache_entries: 12,
+    };
     [CapabilitySet::Rail(rail), CapabilitySet::WindowList(window)]
 }
 
@@ -200,6 +203,7 @@ mod tests {
             security_header: BasicSecurityHeader { flags: BasicSecurityHeaderFlags::INFO_PKT },
             client_info: ClientInfo {
                 credentials: Credentials { username: username.into(), password: "secret".into(), domain: Some("TEST".into()) },
+                password_cookie: None,
                 code_page: 0,
                 flags: ClientInfoFlags::MOUSE | ClientInfoFlags::UNICODE | ClientInfoFlags::LOGON_NOTIFY,
                 compression_type: CompressionType::K8,
@@ -308,8 +312,8 @@ mod tests {
         for frame in [&rest[..first_len], &rest[first_len..]] {
             let sets = capability_sets(frame);
             assert!(sets.iter().any(|c| matches!(c, CapabilitySet::ColorCache(_))), "existing sets kept");
-            assert!(sets.iter().any(|c| matches!(c, CapabilitySet::Rail(v) if v == &3u32.to_le_bytes())));
-            assert!(sets.iter().any(|c| matches!(c, CapabilitySet::WindowList(v) if v.len() == 7)));
+            assert!(sets.iter().any(|c| matches!(c, CapabilitySet::Rail(v) if v.support_level.bits() == 3)));
+            assert!(sets.iter().any(|c| matches!(c, CapabilitySet::WindowList(v) if v.num_icon_caches == 3 && v.num_icon_cache_entries == 12)));
         }
 
         // Without RemoteApp nothing changes.

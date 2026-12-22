@@ -4,7 +4,9 @@ Remote's RDP connections run on an RDP client engine adapted from the
 [`ironrdp-client`](https://crates.io/crates/ironrdp-client) crate (version 0.1.0,
 part of [IronRDP](https://github.com/Devolutions/IronRDP) by Devolutions and
 contributors, MIT OR Apache-2.0). The code lives in `src/protocols/rdp_client/`,
-with the original licence notice in `LICENSE-MIT` next to it.
+with the original licence notice in `LICENSE-MIT` next to it. Since December 2026
+the engine runs on the IronRDP 0.14 library series (connector 0.14, session 0.15,
+pdu 0.12), which the graphics pipeline work (#52) needs; see "Library update" below.
 
 ## Why it is part of Remote
 
@@ -88,15 +90,59 @@ the engine is carried inside the `remoted` crate instead.
     reaches `ironrdp-session`, which decodes at the stored width but draws at the
     rectangle's (diagonal stripes). Worth reporting upstream.
 
-Known upstream issue: during the Deactivation-Reactivation Sequence (Windows runs
-one after every resize) `active_session` rebuilds the fast-path processor with
-`bulk_decompressor: None`, and `ironrdp-session` offers no way to keep the old
-one. Windows continues its compression history, so with bulk compression on, the
-first update after a resize fails ("NCRUSH: history offset too small"). Remote
-therefore connects with `with_compression(false)` (see `src/protocols/rdp.rs`).
-Worth reporting upstream; compression can be turned back on once fixed there.
+Compression after a resize: up to `ironrdp-session` 0.11, the engine rebuilt the
+fast-path processor with `bulk_decompressor: None` during the Deactivation-Reactivation
+Sequence (Windows runs one after every resize), while Windows continued its compression
+history, so the first update after a resize failed ("NCRUSH: history offset too small").
+Remote therefore connects with `with_compression(false)` (see `src/protocols/rdp.rs`).
+Since `ironrdp-session` 0.15, `ActiveStage::reactivate` keeps the history, so
+compression can be turned back on once tested across resizes.
+
+## Library update (December 2026)
+
+The engine moved from the IronRDP 0.10 series (connector 0.10, session 0.11, pdu 0.9) to
+the 0.14 series (connector 0.14, session 0.15, pdu 0.12, rdpdr 0.10, dvc 0.11). The
+upstream `ironrdp-client` was not copied again: version 0.3.0 grew from about 1,400 to
+over 10,000 lines in `rdp.rs` alone (cloud, Teams, USB, camera and many other features
+Remote does not use). Remote's copy was ported to the new library interfaces instead:
+
+- `ironrdp_connector::Config`: the fields added since 0.10 are set to what 0.10 sent
+  (LAN connection type, RDP 5 version, no graphics pipeline yet, RemoteApp and the
+  microphone flag still set by Remote's own wrapper in `audio_capture.rs`). Sound uses
+  `audio_playback_mode` instead of the deprecated `enable_audio_playback`.
+- `connect_finalize` returns a `ConnectionOutcome`; the engine does not follow server
+  redirections (`into_connected`). `step` and `ActiveStage::process` take the time a
+  frame was read (`last_read_at`), which the library uses for bandwidth measurement.
+- Deactivation-Reactivation uses `ActiveStage::reactivate`, which keeps the compression
+  history and the negotiated static channel chunk size.
+- New `ActiveStageOutput` kinds (monitor layout, windowing orders, logon notices,
+  reconnect cookies, keyboard indicators and others) are logged at debug level and
+  otherwise ignored, as before.
+- `ironrdp-cliprdr-native` is no longer a dependency. Remote always selects
+  `ClipboardType::Disable` and attaches its browser clipboard itself; since 0.10 the
+  native crate brings X11 and Wayland support, which a server does not need.
+- `network.rs` is a copy of `ironrdp-tokio`'s `ReqwestNetworkClient` (Kerberos KDC over
+  TCP, UDP or a KDC proxy over HTTPS) on Remote's own `reqwest` 0.12. The library's
+  `reqwest` feature needs `reqwest` 0.13 as a second HTTP client and, without further
+  features, cannot reach a KDC proxy over HTTPS.
+- Drives (`src/protocols/rdp_drive.rs`): the new request kinds (flush, query and set
+  security) are routed to the right drive; a read-only drive also refuses permission
+  changes. `reset` closes open files and print jobs when Windows restarts the channel,
+  and an oversized print write stops its job (`reject_printer_write`).
+- The library now only passes print jobs for a printer that Windows asked for and
+  accepted; the print test plays the full device channel setup.
+- Legacy RDP: `ironrdp-rdpdr` 0.10 picks its own client ID for servers before RDPDR
+  1.12 and refuses a Client ID Confirm that does not repeat it, so `fix_rdpdr_reply`
+  now only sets XP's version in the reply. XP and Server 2003 leave the IME file name
+  of their Input capability set filled with leftover memory, which the library refuses
+  when it is not valid UTF-16 (the connection then failed now and then, also before the
+  update); `blank_server_ime_name` blanks it.
 
 ## Syncing with a new upstream release
+
+Since `ironrdp-client` 0.3.0 the upstream engine is far larger than Remote needs (see
+"Library update"). Prefer porting Remote's copy to new library versions, following the
+compiler, over copying upstream again. A full re-copy, if ever wanted:
 
 1. Copy `config.rs`, `rdp.rs`, `ws.rs` and `clipboard.rs` from the new
    `ironrdp-client` source into `src/protocols/rdp_client/`.

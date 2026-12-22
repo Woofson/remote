@@ -397,6 +397,40 @@ fn gcc_block(frame: &[u8], start: usize, ty: u16) -> Option<(usize, usize)> {
     None
 }
 
+/// XP and Server 2003 leave the 64-byte IME file name of their Input capability set
+/// (MS-RDPBCGR 2.2.7.1.6) filled with leftover memory. The library reads it as UTF-16 and
+/// refuses the whole Demand Active when those bytes are not valid text, so the connection
+/// fails now and then. The name means nothing from a server: blank it.
+fn blank_server_ime_name(mut data: Vec<u8>) -> Vec<u8> {
+    let u16_at = |d: &[u8], at: usize| u16::from_le_bytes([d[at], d[at + 1]]) as usize;
+    // Share Control Header: totalLength, pduType (low 4 bits 1 = Demand Active), pduSource.
+    if data.len() < 14 || u16_at(&data, 2) & 0x000F != 0x1 {
+        return data;
+    }
+    // shareId, lengthSourceDescriptor, lengthCombinedCapabilities, sourceDescriptor.
+    let mut at = 14 + u16_at(&data, 10);
+    if at + 4 > data.len() {
+        return data;
+    }
+    let count = u16_at(&data, at);
+    at += 4;
+    for _ in 0..count {
+        if at + 4 > data.len() {
+            break;
+        }
+        let (kind, len) = (u16_at(&data, at), u16_at(&data, at + 2));
+        if len < 4 || at + len > data.len() {
+            break;
+        }
+        // Input: header 4, flags 2, padding 2, layout, type, subtype, function keys 4 each.
+        if kind == 0x000D && len >= 24 + 64 {
+            data[at + 24..at + 24 + 64].fill(0);
+        }
+        at += len;
+    }
+    data
+}
+
 /// XP sends Deactivate All as a bare 4-byte Share Control header (length 4, type 6) when it
 /// switches to the signed-in session; the library only reads the full PDU. Expand it.
 fn expand_short_deactivate_all(data: Vec<u8>, server_channel: u16) -> Vec<u8> {
@@ -727,19 +761,16 @@ impl<S> LegacySecurity<S> {
         }
     }
 
-    /// The library answers every Server Announce with version 1.12 and the server's client
-    /// ID. Servers before 1.12 (XP: 1.5 / 1.6) expect their own version back and a client ID
-    /// the client chose, and ignore the reply otherwise (MS-RDPEFS 2.2.2.3), so no drives
-    /// appear. Fix that one reply.
+    /// The library answers every Server Announce with its own version (1.13). Servers before
+    /// 1.12 (XP: 1.5 / 1.6) expect their own version back and ignore the reply otherwise
+    /// (MS-RDPEFS 2.2.2.3), so no drives appear. Fix that one reply. The client ID is left
+    /// alone: since `ironrdp-rdpdr` 0.10 the library picks its own ID for these servers and
+    /// refuses a Client ID Confirm that does not repeat it (before, Remote chose the ID here).
     fn fix_rdpdr_reply(&self, data: &[u8]) -> Vec<u8> {
         let mut out = data.to_vec();
         let Some(minor) = self.rdpdr_minor else { return out };
         if out.len() == 8 + 12 && out[8..12] == [0x72, 0x44, 0x43, 0x43] && minor < 12 {
             out[14..16].copy_from_slice(&minor.to_le_bytes());
-            let mut id = [0u8; 4];
-            let _ = getrandom::getrandom(&mut id);
-            id[3] &= 0x7F; // never the 0xFFFFFFFF placeholder
-            out[16..20].copy_from_slice(&id);
         }
         // Device List Announce: XP shows a drive by its 8-byte DOS name, where the library
         // writes "ignored" (newer servers read the full name from the device data).
@@ -794,7 +825,7 @@ impl<S> LegacySecurity<S> {
             } else {
                 user[4..].to_vec()
             };
-            let data = expand_short_deactivate_all(data, initiator);
+            let data = blank_server_ime_name(expand_short_deactivate_all(data, initiator));
             self.note_rdpdr_announce(&data);
             let payload = if flags & SEC_LICENSE_PKT != 0 {
                 // The library reads licensing PDUs with their basic security header.
@@ -1077,6 +1108,24 @@ mod tests {
     }
 
     #[test]
+    fn xps_leftover_ime_name_is_blanked_so_the_library_reads_the_demand_active() {
+        // A real Demand Active from the XP test machine (Input capability with leftover memory).
+        let pdu = hex::decode("2c011100ea03ea03010004001601524450000a00000009000800ea0305e101001800010003000002000000001d04000000000000010114000800020000000e00040002001c00100001000100010000040003000001000100000001000000030058000000000000000000000000000000000040420f000100140000000100000022000101010101000001010101010000000101010101010101000101010100000000a106000040420f0040420f0001000000000000000a00080006000000120008000100000008000a000100190019000d00580035000000a106000040420f0024b771b9df9079b9086005e16e3e7ab958b771b904000000bc2305e1082005e108000000082005e10100000050b771b98a2a7ab9082005e144b771b90000000008000a000100190000000000").unwrap();
+        // Make the leftover bytes invalid UTF-16 (a lone low surrogate), as XP sometimes sends.
+        let mut bad = pdu.clone();
+        let ime = bad.windows(4).position(|w| w == [0x0d, 0x00, 0x58, 0x00]).unwrap() + 24;
+        bad[ime..ime + 2].copy_from_slice(&0xDC00u16.to_le_bytes());
+        assert!(ironrdp_core::decode::<ironrdp_pdu::rdp::headers::ShareControlHeader>(&bad).is_err(), "the library refuses it as sent");
+        let fixed = blank_server_ime_name(bad);
+        assert!(fixed[ime..ime + 64].iter().all(|b| *b == 0));
+        let header: ironrdp_pdu::rdp::headers::ShareControlHeader = ironrdp_core::decode(&fixed).expect("the library reads it");
+        assert!(matches!(header.share_control_pdu, ironrdp_pdu::rdp::headers::ShareControlPdu::ServerDemandActive(_)));
+        // Other PDUs pass unchanged.
+        let other = vec![0x10, 0x00, 0x17, 0x00, 0xea, 0x03, 1, 2, 3, 4, 5, 6, 7, 8];
+        assert_eq!(blank_server_ime_name(other.clone()), other);
+    }
+
+    #[test]
     fn xps_short_deactivate_all_is_expanded_for_the_library() {
         let out = expand_short_deactivate_all(vec![0x04, 0x00, 0x16, 0x00], 1002);
         let pdu: ironrdp_pdu::rdp::headers::ShareControlHeader = ironrdp_core::decode(&out).expect("the library reads it");
@@ -1086,16 +1135,16 @@ mod tests {
     }
 
     #[test]
-    fn the_drive_reply_gets_xps_version_and_a_client_chosen_id() {
+    fn the_drive_reply_gets_xps_version_and_keeps_the_librarys_client_id() {
         let (mut client, _, _, _) = pair();
         let chan = |body: &[u8]| [&(body.len() as u32).to_le_bytes()[..], &3u32.to_le_bytes(), body].concat();
         let announce = chan(&[0x72, 0x44, 0x6E, 0x49, 1, 0, 6, 0, 0xFF, 0xFF, 0xFF, 0xFF]);
         client.note_rdpdr_announce(&announce);
         assert_eq!(client.rdpdr_minor, Some(6));
-        let reply = chan(&[0x72, 0x44, 0x43, 0x43, 1, 0, 12, 0, 0xFF, 0xFF, 0xFF, 0xFF]);
+        let reply = chan(&[0x72, 0x44, 0x43, 0x43, 1, 0, 13, 0, 0x12, 0x34, 0x56, 0x78]);
         let fixed = client.fix_rdpdr_reply(&reply);
         assert_eq!(u16::from_le_bytes([fixed[14], fixed[15]]), 6);
-        assert_ne!(&fixed[16..20], &[0xFF; 4]);
+        assert_eq!(&fixed[16..20], &[0x12, 0x34, 0x56, 0x78], "the library's client ID stays");
         // A drive announced as "ignored" gets its real name.
         let mut dev = vec![0x72, 0x44, 0x41, 0x44];
         dev.extend_from_slice(&1u32.to_le_bytes());

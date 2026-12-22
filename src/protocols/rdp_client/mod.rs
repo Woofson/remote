@@ -31,6 +31,8 @@ pub mod rail_windows;
 pub mod legacy_security;
 /// Remote addition (#42): bitmap tiles stored wider than they are drawn.
 mod bitmap_stride;
+/// Kerberos network client on Remote's own HTTP client (library update, #52).
+mod network;
 #[cfg(all(windows, all()))]
 mod clipboard;
 

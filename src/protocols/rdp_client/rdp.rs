@@ -19,9 +19,9 @@ use ironrdp_pdu::input::mouse::PointerFlags;
 #[cfg(any(any(), all(windows, any())))]
 use ironrdp_pdu::pdu_other_err;
 use ironrdp_session::image::DecodedImage;
-use ironrdp_session::{ActiveStageBuilder, ActiveStageOutput, GracefulDisconnectReason, SessionResult, fast_path};
+use ironrdp_session::{ActiveStageBuilder, ActiveStageOutput, GracefulDisconnectReason, SessionResult};
 use ironrdp_svc::SvcMessage;
-use ironrdp_tokio::reqwest::ReqwestNetworkClient;
+use super::network::ReqwestNetworkClient;
 use ironrdp_tokio::{FramedWrite, single_sequence_step_read, split_tokio_framed};
 use smallvec::SmallVec;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -137,72 +137,15 @@ impl RdpClient {
     }
 
     pub async fn run(mut self) {
-        // ── Clipboard initialisation (compile-time gated) ─────────────────────
+        // ── Clipboard initialisation ──────────────────────────────────────────
         //
-        // On Windows the WinClipboard object must outlive the entire connection loop, so we
-        // keep it alive via `_win_clipboard`.  On non-Windows a StubClipboard backend is used
-        // and its ownership can be released immediately after the factory is extracted.
-        #[cfg(all(windows, all()))]
-        #[expect(
-            clippy::collection_is_never_read,
-            reason = "binding owns the Windows clipboard so it stays alive for the connection's lifetime"
-        )]
-        let _win_clipboard;
-
-        #[cfg(all())]
-        let cliprdr_factory: Option<Box<dyn CliprdrBackendFactory + Send>>;
-
-        #[cfg(all())]
-        {
-            match self.config.channels.clipboard {
-                ClipboardType::Disable => {
-                    cliprdr_factory = None;
-                    #[cfg(windows)]
-                    {
-                        _win_clipboard = None;
-                    }
-                }
-                ClipboardType::Stub => {
-                    use ironrdp_cliprdr_native::StubClipboard;
-                    let stub = StubClipboard::new();
-                    cliprdr_factory = Some(stub.backend_factory());
-                    #[cfg(windows)]
-                    {
-                        _win_clipboard = None;
-                    }
-                }
-                ClipboardType::Enable => {
-                    #[cfg(windows)]
-                    {
-                        use super::clipboard::ClientClipboardMessageProxy;
-                        use ironrdp_cliprdr_native::WinClipboard;
-                        match WinClipboard::new(ClientClipboardMessageProxy::new(self.input_event_sender.clone())) {
-                            Ok(win_cb) => {
-                                cliprdr_factory = Some(win_cb.backend_factory());
-                                _win_clipboard = Some(win_cb);
-                            }
-                            Err(e) => {
-                                let _ = self
-                                    .output_event_sender
-                                    .send(RdpOutputEvent::ConnectionFailure(ironrdp_connector::custom_err!(
-                                        "Windows clipboard initialization",
-                                        e
-                                    )))
-                                    .await;
-                                return;
-                            }
-                        }
-                    }
-
-                    #[cfg(not(windows))]
-                    {
-                        use ironrdp_cliprdr_native::StubClipboard;
-                        let stub = StubClipboard::new();
-                        cliprdr_factory = Some(stub.backend_factory());
-                    }
-                }
-            }
-        }
+        // Remote change: the engine never uses a clipboard of the machine running Remote. Remote
+        // always selects `ClipboardType::Disable` and attaches its own browser clipboard
+        // (`WebCliprdrBackend` in src/protocols/rdp.rs). The native clipboard library is left out:
+        // since version 0.10 it brings X11 and Wayland support, which a server does not need.
+        let cliprdr_factory: Option<Box<dyn CliprdrBackendFactory + Send>> = match self.config.channels.clipboard {
+            ClipboardType::Disable | ClipboardType::Stub | ClipboardType::Enable => None,
+        };
 
         // Resolve the per-connection cliprdr factory reference once.  `Option<&dyn …>` is `Copy`,
         // so it can be threaded into every connect attempt across reconnects.
@@ -380,7 +323,7 @@ fn build_connector(
     // advertise audio support, which would confuse the server.
     #[cfg(not(any()))]
     if !config.channels.external_audio {
-        connector_config.enable_audio_playback = false;
+        connector_config.audio_playback_mode = Some(ironrdp_connector::AudioPlaybackMode::Disabled);
     }
     #[cfg(any())]
     if !config.channels.sound && !config.channels.external_audio {
@@ -510,7 +453,7 @@ async fn legacy_handshake_and_finalize(
     )
     .await?;
 
-    Ok((connection_result, upgraded_framed))
+    Ok((connection_result.into_connected()?, upgraded_framed))
 }
 
 /// RDS gateway TCP → gateway auth → TLS connection.
@@ -593,7 +536,7 @@ async fn connect_rdcleanpath_transport(
     let erased_stream: Box<dyn AsyncReadWrite + Unpin + Send + Sync> = Box::new(ws);
     let upgraded_framed = ironrdp_tokio::TokioFramed::new_with_leftover(erased_stream, leftover_bytes);
 
-    Ok((connection_result, upgraded_framed))
+    Ok((connection_result.into_connected()?, upgraded_framed))
 }
 
 // ── Shared TLS handshake ──────────────────────────────────────────────────────
@@ -646,7 +589,7 @@ where
     )
     .await?;
 
-    Ok((connection_result, upgraded_framed))
+    Ok((connection_result.into_connected()?, upgraded_framed))
 }
 
 // ── RDCleanPath handshake ─────────────────────────────────────────────────────
@@ -765,7 +708,7 @@ where
         debug_assert!(connector.next_pdu_hint().is_some());
 
         buf.clear();
-        let written = connector.step(x224_connection_response.as_bytes(), &mut buf)?;
+        let written = connector.step(x224_connection_response.as_bytes(), None, &mut buf)?;
         debug_assert!(written.is_nothing());
 
         let server_cert = server_cert_chain
@@ -959,11 +902,11 @@ async fn active_session(
                     Some(frames) => {
                         let mut outs = Vec::new();
                         for f in frames {
-                            outs.extend(active_stage.process(&mut image, action, &f)?);
+                            outs.extend(active_stage.process(&mut image, action, &f, reader.last_read_at())?);
                         }
                         outs
                     }
-                    None => match active_stage.process(&mut image, action, &payload) {
+                    None => match active_stage.process(&mut image, action, &payload, reader.last_read_at()) {
                         Ok(o) => o,
                         Err(e) => {
                             debug!(?action, len = payload.len(), head = %hex::encode(&payload[..payload.len().min(96)]), "Frame the session could not read");
@@ -1282,23 +1225,23 @@ async fn active_session(
                             share_id,
                             enable_server_pointer,
                             pointer_software_rendering,
+                            static_channel_chunk_size,
+                            ..
                         } = connection_activation.connection_activation_state()
                         {
                             debug!(?desktop_size, "Deactivation-Reactivation Sequence completed");
                             image = DecodedImage::new(PixelFormat::RgbA32, desktop_size.width, desktop_size.height);
-                            active_stage.set_fastpath_processor(
-                                fast_path::ProcessorBuilder {
-                                    io_channel_id: connection_activation.io_channel_id(),
-                                    user_channel_id: connection_activation.user_channel_id(),
-                                    share_id,
-                                    enable_server_pointer,
-                                    pointer_software_rendering,
-                                    bulk_decompressor: None,
-                                }
-                                .build(),
-                            );
-                            active_stage.set_share_id(share_id);
-                            active_stage.set_enable_server_pointer(enable_server_pointer);
+                            // Keeps the compression history, which the library now carries over.
+                            if !active_stage.reactivate(
+                                connection_activation.io_channel_id(),
+                                connection_activation.user_channel_id(),
+                                share_id,
+                                enable_server_pointer,
+                                pointer_software_rendering,
+                                static_channel_chunk_size,
+                            ) {
+                                return Err(ironrdp_session::general_err!("invalid static channel chunk size"));
+                            }
                             break 'activation_seq;
                         }
                     }
@@ -1314,6 +1257,9 @@ async fn active_session(
                     debug!(?request, "Auto-detect");
                 }
                 ActiveStageOutput::Terminate(reason) => break 'outer reason,
+                // Remote change: events added in later library versions that Remote does not use
+                // (monitor layout, logon notices, reconnect cookies, keyboard lights and others).
+                other => debug!(?other, "Session event not used"),
             }
         }
 
