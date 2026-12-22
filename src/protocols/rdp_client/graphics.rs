@@ -132,6 +132,9 @@ mod op {
     pub const VIDEO_RESET: u8 = 0x0E;
     /// `[op]`: one frame from Windows is complete; show it.
     pub const END_FRAME: u8 = 0x0F;
+    /// `[op, state]`: what Windows agreed to at this start, for the session's status:
+    /// 0 no video, 1 video for moving content, 2 video off while someone watching cannot play it.
+    pub const VIDEO_STATUS: u8 = 0x10;
 }
 
 /// Bitmaps up to this many pixels go as they are even in internet mode (packing costs more).
@@ -169,6 +172,7 @@ fn command_end(packet: &[u8], at: usize) -> Option<usize> {
         op::BITMAP => body + 15 + be32(body + 11)?,
         op::VIDEO_DATA => body + 8 + be32(body + 4)?,
         op::VIDEO_PAINT => body + 15,
+        op::VIDEO_STATUS => body + 1,
         _ => return None,
     };
     (end <= packet.len()).then_some(end)
@@ -389,6 +393,12 @@ impl GraphicsPipelineHandler for BrowserGraphics {
         let at = st.out.len();
         st.starts.push(at);
         st.out.push(op::START);
+        let status = if !self.link.allowed() {
+            2
+        } else {
+            u8::from(windows_sends_video(caps))
+        };
+        st.out.extend_from_slice(&[op::VIDEO_STATUS, status]);
     }
 
     fn on_reset_graphics(&mut self, width: u32, height: u32) {
@@ -536,6 +546,22 @@ impl H264Decoder for BrowserDecoder {
     }
 }
 
+/// Whether the version Windows confirmed lets it send video (AVC420).
+fn windows_sends_video(caps: &CapabilitySet) -> bool {
+    match caps {
+        CapabilitySet::V8_1 { flags } => flags.contains(CapabilitiesV81Flags::AVC420_ENABLED),
+        CapabilitySet::V10 { flags } | CapabilitySet::V10_2 { flags } => !flags.contains(CapabilitiesV10Flags::AVC_DISABLED),
+        CapabilitySet::V10_1 => true,
+        CapabilitySet::V10_3 { flags } => !flags.contains(CapabilitiesV103Flags::AVC_DISABLED),
+        CapabilitySet::V10_4 { flags }
+        | CapabilitySet::V10_5 { flags }
+        | CapabilitySet::V10_6 { flags }
+        | CapabilitySet::V10_6Err { flags } => !flags.contains(CapabilitiesV104Flags::AVC_DISABLED),
+        CapabilitySet::V10_7 { flags } => !flags.contains(CapabilitiesV107Flags::AVC_DISABLED),
+        _ => false,
+    }
+}
+
 /// What Remote offers Windows when the browser plays the video: the same versions as without
 /// video, now with video allowed, and the older 8.1 with AVC420.
 pub(crate) fn offered_video_capabilities() -> Vec<CapabilitySet> {
@@ -669,7 +695,31 @@ mod tests {
         gfx.on_capabilities_confirmed(&CapabilitySet::V10_7 { flags: CapabilitiesV107Flags::SMALL_CACHE });
         gfx.on_frame_complete(2);
         let packets = link.take_packets();
-        assert_eq!(packets, vec![vec![PACKET_GRAPHICS, op::END_FRAME], vec![PACKET_GRAPHICS, op::START, op::END_FRAME]]);
+        assert_eq!(
+            packets,
+            vec![
+                vec![PACKET_GRAPHICS, op::END_FRAME],
+                vec![PACKET_GRAPHICS, op::START, op::VIDEO_STATUS, 1, op::END_FRAME]
+            ]
+        );
         assert!(link.take_packets().is_empty());
+    }
+
+    #[test]
+    fn a_start_says_whether_windows_sends_video() {
+        let link = VideoLink::new(false);
+        let mut gfx = BrowserGraphics { link: link.clone() };
+        let status = |gfx: &mut BrowserGraphics, caps: CapabilitySet| {
+            gfx.on_capabilities_confirmed(&caps);
+            let packet = gfx.link.take_packets().pop().unwrap();
+            assert_eq!(packet[..3], [PACKET_GRAPHICS, op::START, op::VIDEO_STATUS]);
+            packet[3]
+        };
+        let no_video = CapabilitySet::V10_7 { flags: CapabilitiesV107Flags::AVC_DISABLED };
+        assert_eq!(status(&mut gfx, no_video.clone()), 0);
+        assert_eq!(status(&mut gfx, CapabilitySet::V8 { flags: CapabilitiesV8Flags::empty() }), 0);
+        assert_eq!(status(&mut gfx, CapabilitySet::V8_1 { flags: CapabilitiesV81Flags::AVC420_ENABLED }), 1);
+        link.set_allowed(false);
+        assert_eq!(status(&mut gfx, no_video), 2);
     }
 }

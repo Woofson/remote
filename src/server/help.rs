@@ -13,6 +13,7 @@ struct Docs;
 const GUIDES: &[(&str, &str, bool)] = &[
     ("using-remote", "Using Remote", false),
     ("troubleshooting", "Troubleshooting", false),
+    ("video", "Video and graphics cards", false),
     ("getting-started", "Setting up Remote", true),
     ("docker", "Docker", true),
     ("install-lxc", "Proxmox and Linux install", true),

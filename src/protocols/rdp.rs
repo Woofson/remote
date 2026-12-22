@@ -627,6 +627,17 @@ pub async fn handle_rdp_session(socket: WebSocket, params: RdpConnectionParams) 
         });
     // Video (#52): Windows may send H.264, which goes to the browser as it is (desktops only).
     let video = params.video && !params.legacy_security && params.app_program.is_none();
+    // For the session's status: whether video was offered, or why not.
+    let offer = if params.legacy_security {
+        "legacy"
+    } else if params.app_program.is_some() {
+        "app"
+    } else if !params.video {
+        "browser"
+    } else {
+        "on"
+    };
+    let _ = ws_out_tx.try_send(Message::Text(json!({ "type": "video", "offer": offer }).to_string()));
     if video {
         info!("RDP Gateway: the browser plays video; offering it to Windows");
         config_builder = config_builder.with_graphics_video(super::rdp_client::graphics::VideoLink::new(params.internet));

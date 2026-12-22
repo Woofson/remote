@@ -16,6 +16,7 @@ For administrators:
 - **[HTTPS](https.md)**: built-in https with a self-signed certificate or your own.
 - **[Reverse proxy](reverse-proxy.md)**: running Remote behind a proxy, at its own address or under a sub-path, real client addresses, sign-in through the proxy.
 - **[Virtual machines](virtual-machines.md)**: Proxmox VMs behind connections: power state, start on connect, shut down or pause when idle, users starting their own VM, pools of VMs.
+- **[Video and graphics cards](video.md)**: smooth video in remote desktops, and switching on a Windows computer's graphics card for them.
 - **[Single apps](single-apps.md)**: one Windows program instead of the whole desktop (RemoteApp), shown under Apps on the Home page.
 - **[Web apps](web-apps.md)**: web pages on your network (admin pages, dashboards) opened in Remote through a browser host, without opening their ports to the internet.
 - **[Configuration](../config.example.toml)**: every `config.toml` setting, explained in the example file.

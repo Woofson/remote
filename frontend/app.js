@@ -2721,6 +2721,8 @@ function connectToTarget(connectionId, opts = {}) {
   ws.binaryType = 'arraybuffer';
   pane.graphicsScreen = null;
   pane.socket = ws;
+  pane.videoInfo = conn.protocol === 'rdp' ? { offer: null, windows: null, playing: false, since: Date.now() } : null;
+  if (pane.videoInfo) setTimeout(() => { if (pane.socket === ws) refreshPaneStats(pane); }, 16000);
 
   const startTime = Date.now();
 
@@ -3116,7 +3118,7 @@ if (window.isSecureContext && typeof VideoDecoder !== 'undefined') {
  * video decoder. Each decoded picture is answered with [0x13, seq, width, height], so
  * Windows never runs ahead of what this browser can show.
  */
-function createGraphicsScreen(ws, canvas, ctx, frameArrived, playback = false) {
+function createGraphicsScreen(ws, canvas, ctx, frameArrived, playback = false, hooks = {}) {
   const surfaces = new Map(); // id -> { c, x, w, h, ox, oy, mapped, dirty }
   const cache = new Map(); // slot -> canvas
   const frames = []; // decoded pictures not yet drawn, oldest first: { tag, frame }
@@ -3309,6 +3311,7 @@ function createGraphicsScreen(ws, canvas, ctx, frameArrived, playback = false) {
       const op = u8[at++];
       switch (op) {
         case 0x01: case 0x0e: case 0x0f: break;
+        case 0x10: at += 1; break;
         case 0x02: at += 4; break;
         case 0x03: case 0x05: at += 6; break;
         case 0x04: case 0x0a: at += 2; break;
@@ -3442,6 +3445,7 @@ function createGraphicsScreen(ws, canvas, ctx, frameArrived, playback = false) {
           const data = u8.slice(at, at + len);
           at += len;
           decodeVideo(seq, data);
+          if (hooks.video) hooks.video();
           break;
         }
         case 0x0d: { // draw part of a decoded picture
@@ -3457,6 +3461,11 @@ function createGraphicsScreen(ws, canvas, ctx, frameArrived, playback = false) {
           needKey = true;
           break;
         case 0x0f: present(); break;
+        case 0x10: { // what Windows agreed to, for the session's status
+          const st = u8[at++];
+          if (hooks.status) hooks.status(st);
+          break;
+        }
         default: return; // unknown: the rest cannot be read
       }
     }
@@ -3658,6 +3667,10 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
           onPrintJob(pane, msg);
         } else if (msg.type === 'mic') {
           onMicState(pane, ws, msg);
+        } else if (msg.type === 'video') {
+          // Video (#52): whether Remote offered Windows video, or why not.
+          pane.videoInfo.offer = msg.offer;
+          refreshPaneStats(pane);
         } else if (msg.type === 'app') {
           // Single app (#11): Windows could not start the program.
           if (msg.started === false && msg.message) {
@@ -3694,7 +3707,7 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
       if (type === 0x07) {
         // Video from Windows (#52): the screen is built here from Windows' commands.
         if (!pane.graphicsScreen) {
-          pane.graphicsScreen = createGraphicsScreen(ws, canvas, ctx, frameArrived);
+          pane.graphicsScreen = createGraphicsScreen(ws, canvas, ctx, frameArrived, false, videoStatusHooks(pane));
           ws.addEventListener('close', () => pane.graphicsScreen && pane.graphicsScreen.close());
         }
         return pane.graphicsScreen.handle(e.data);
@@ -5304,8 +5317,55 @@ function refreshPaneStats(sess) {
   const el = document.getElementById(`pane-${sess.id}-stats`);
   if (!el) return;
   el.style.display = sess.statsText ? 'inline-block' : 'none';
-  el.textContent = sess.statsText;
+  const video = sess.status === 'connected' ? videoStatus(sess) : null;
+  el.textContent = video ? `${sess.statsText} · ${video.label}` : sess.statsText;
+  el.title = video ? `${video.detail}\n\nClick for help about video.` : '';
+  el.style.cursor = video ? 'help' : '';
+  el.onclick = video ? (e) => { e.stopPropagation(); openHelp('video'); } : null;
   el.style.color = sess.statsColor || '';
+}
+
+/** Video (#52): what the graphics commands tell about video, for the session's status. */
+function videoStatusHooks(pane) {
+  let idle = null;
+  return {
+    status(st) {
+      if (!pane.videoInfo) return;
+      pane.videoInfo.windows = st;
+      refreshPaneStats(pane);
+    },
+    video() {
+      const v = pane.videoInfo;
+      if (!v) return;
+      clearTimeout(idle);
+      idle = setTimeout(() => { v.playing = false; refreshPaneStats(pane); }, 3000);
+      if (!v.playing) { v.playing = true; refreshPaneStats(pane); }
+    },
+  };
+}
+
+/** Video (#52): whether Windows sends this session video, or why not: { label, detail }. */
+function videoStatus(sess) {
+  const v = sess.videoInfo;
+  if (!v || !sess.conn || sess.conn.protocol !== 'rdp') return null;
+  const off = (detail) => ({ label: 'no video', detail });
+  if (v.offer === 'legacy') return off('No video: this connection uses the way of signing in of older Windows versions (XP, Server 2003), which have no video.');
+  if (v.offer === 'app') return off('No video: single apps do not use video yet. Whole desktops do.');
+  if (v.offer === 'browser' || (!videoPlayback.ok && v.windows !== 1)) {
+    if (!window.isSecureContext) return off('No video: browsers only play video on secure pages. Open Remote with https:// to get video.');
+    if (typeof VideoDecoder === 'undefined') return off('No video: this browser cannot play video. A current browser version can.');
+    return off('No video: this device cannot play H.264 video in the browser.');
+  }
+  if (v.windows === 2) return off('Video is off for everyone while someone watching cannot play it. It comes back when they leave.');
+  if (v.windows === 0) return off('No video: Windows did not agree to send video. An older Windows version, or video is turned off on that computer.');
+  if (v.windows === 1) {
+    return v.playing
+      ? { label: '▶ video', detail: 'Video on: Windows is sending video now.' }
+      : { label: 'video', detail: 'Video on: Windows sends moving things (videos, animations) as video, and still parts as pictures. With a graphics card and its settings switched on, Windows can send the whole screen as video.' };
+  }
+  // Nothing from Windows yet: it opens its graphics channel soon after connecting.
+  if (Date.now() - v.since < 15000) return null;
+  return off('No video: Windows did not open its graphics channel. Older Windows versions (before Windows 8 and Server 2012) have no video.');
 }
 
 /** Title, protocol, tabs and buttons in a pane's header, for its selected tab. */
@@ -11311,6 +11371,7 @@ function renderHelpStart() {
   const cards = [
     has('using-remote') ? card('data-help-guide="using-remote"', 'Using Remote', 'Home, sessions, panes, tabs, clipboard, files, phones and tablets.') : '',
     has('troubleshooting') ? card('data-help-guide="troubleshooting"', 'Troubleshooting', 'Common problems and what to do about them.') : '',
+    has('video') ? card('data-help-guide="video"', 'Video and graphics cards', 'Smooth video in remote desktops, and using a graphics card.') : '',
     card('data-help-page="shortcuts"', 'Keyboard shortcuts', 'Layouts, full screen, clipboard and more.'),
     card('data-help-page="support"', 'Support', 'Version, details for a bug report, where to ask.'),
     has('getting-started') ? card('data-help-guide="getting-started"', 'Setting up Remote', 'Install, first connection, https, adding people.') : '',

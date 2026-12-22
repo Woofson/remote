@@ -38,6 +38,7 @@ When you ask for help, **Help > Support > Copy details** copies the Remote versi
 | No sound | Browsers block sound until you click in the page: click the sound button in the session's toolbar. The connection must also have sound turned on (Display tab). |
 | Microphone does not work | Allow the microphone in the browser when asked, and use https; the connection must allow the microphone. |
 | The picture is too small or too big | The Scaling button switches between fitting the pane and the real size. |
+| Video or animations are jerky | Check that the session's header says *video*; point at *no video* to see why not. See [Video and graphics cards](video.md), also for using a graphics card. |
 
 ## Clipboard and files
 
