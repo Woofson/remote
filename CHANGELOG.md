@@ -6,6 +6,26 @@ All notable changes to Remote are documented here. The project follows [Semantic
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-22
+
+### Upgrading from 0.35.0
+- Nothing to do. Video starts by itself for remote desktops opened over https (or on the same computer as `localhost`); over plain http they work as before.
+- Reload open browser tabs once (Ctrl+F5).
+- Optional: to let a Windows computer's graphics card make the video, switch on three Windows settings there ([guide](docs/video.md#switching-it-on)).
+
+### Added
+- **Video from Windows** (#52): Windows sends moving things (videos, animations, 3D programs) as H.264 video, which Remote passes on untouched and the browser plays with the device's own decoder. Turning a model in a 3D drawing program: about 30 pictures a second at 13% of a server processor core and 5–7 MB per 20 seconds, where pictures took 170% and 337 MB. Works with both network settings.
+- **Graphics cards** (#52): with three Windows settings on the remote computer, its graphics card draws the session and makes the video, and the whole screen goes as video. Steps, how to undo, and a note for virtual machines in the new guide [Video and graphics cards](docs/video.md).
+- **Video status** in each desktop's header: *video*, *▶ video* while Windows sends it, or *no video*; pointing at it says why not (not https, browser cannot play video, single app, older Windows, a viewer without video); clicking it opens the guide.
+- **Video in shared sessions and recordings**: viewers get the same video. While someone watching cannot play video, the session switches it off for everyone and back on when they leave. Recordings keep the video, with a place to jump to about every minute, and save as a video file as before.
+
+### Changed
+- Remote desktops (Windows 8 and Server 2012 or newer) use Windows' graphics channel, also without video; the RDP engine moved to the IronRDP 0.14 libraries.
+- Recordings of remote desktops with video are much smaller: 22 MB for 97 seconds of animation with a graphics card, against 500–700 MB without video.
+
+### Known limits
+- Single apps do not use video yet.
+
 ## [0.35.0] - 2026-12-18
 
 ### Upgrading from 0.34.0

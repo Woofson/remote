@@ -1,9 +1,9 @@
 [package]
 name = "remoted"
-version = "0.35.5"
+version = "0.36.0"
 edition = "2021"
 authors = ["Bolt J Woofson <labs@boop.no>"]
-description = "Web gateway and small VDI: RDP, VNC, SSH, Telnet, local shells and LAN web apps in the browser, with a Home page, single Windows apps and virtual machines that start on demand, in one Rust binary"
+description = "Web gateway and small VDI: RDP, VNC, SSH, Telnet, local shells and LAN web apps in the browser, with a Home page, single Windows apps, video from Windows and its graphics card, and virtual machines that start on demand, in one Rust binary"
 license = "MIT"
 repository = "https://github.com/Woofson/remote"
 homepage = "https://github.com/Woofson/remote"

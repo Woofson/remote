@@ -38,6 +38,7 @@ Day-to-day planning lives in [GitHub Issues](https://github.com/Woofson/remote/i
 - RDP printing to a PDF in the browser and the microphone ([#36](https://github.com/Woofson/remote/issues/36), [#37](https://github.com/Woofson/remote/issues/37)).
 - Connection pools with load balancing ([#39](https://github.com/Woofson/remote/issues/39)).
 - Responsive remote desktops over slow internet links ([#40](https://github.com/Woofson/remote/issues/40)).
+- Video from Windows and its graphics card, so 3D programs such as CAD stay smooth, also in shared sessions and recordings ([#52](https://github.com/Woofson/remote/issues/52)).
 - VDI on Proxmox: power state, start or resume on connect, shut down or pause when idle, users starting their own VM, pools of VMs ([#9](https://github.com/Woofson/remote/issues/9)).
 - Built-in HTTPS and visible direct links ([#41](https://github.com/Woofson/remote/issues/41)).
 - Home page: desktops, apps and terminals as tiles, arranged by admins and customised by users, with their own background and tile layout ([#10](https://github.com/Woofson/remote/issues/10)).
@@ -69,7 +70,7 @@ Builds on the Proxmox integration (#9), pools (#39), the Home page (#10), tabs (
 
 ## Later
 
-- **GPU support**: video from Windows' graphics card, so 3D programs such as CAD stay smooth ([#52](https://github.com/Woofson/remote/issues/52)).
+- **Video in single apps**: video from Windows also for single apps (follow-up to [#52](https://github.com/Woofson/remote/issues/52)).
 - **SpaceMouse passthrough**: a 3D mouse on your own computer works in Windows programs ([#51](https://github.com/Woofson/remote/issues/51)).
 - **Web apps, continued**: keep a web app's login per user, pass the Remote username to apps with header sign-in, several pages in one session ([#44](https://github.com/Woofson/remote/issues/44)).
 - **Session limits**: maximum concurrent sessions per user or connection, time-of-day access windows.
