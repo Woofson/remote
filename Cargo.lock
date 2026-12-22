@@ -1863,8 +1863,6 @@ dependencies = [
 [[package]]
 name = "ironrdp-rdpdr-native"
 version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3a1caf39ec2562b2ee53720d9791a1549fc383f87d4ae7d9fdcf8af4a02b72a6"
 dependencies = [
  "ironrdp-core",
  "ironrdp-pdu",
@@ -3192,7 +3190,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "remoted"
-version = "0.36.0"
+version = "0.36.1"
 dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",

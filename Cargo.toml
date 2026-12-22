@@ -1,6 +1,6 @@
 [package]
 name = "remoted"
-version = "0.36.0"
+version = "0.36.1"
 edition = "2021"
 authors = ["Bolt J Woofson <labs@boop.no>"]
 description = "Web gateway and small VDI: RDP, VNC, SSH, Telnet, local shells and LAN web apps in the browser, with a Home page, single Windows apps, video from Windows and its graphics card, and virtual machines that start on demand, in one Rust binary"
@@ -11,7 +11,7 @@ readme = "README.md"
 keywords = ["remote", "rdp", "vnc", "ssh", "gateway"]
 categories = ["network-programming", "command-line-utilities", "web-programming"]
 # Pictures for the README and source artwork are not needed to build Remote
-exclude = ["/*.png", "assets/*.png", "assets/screenshots/"]
+exclude = ["/*.png", "assets/*.png", "assets/screenshots/", "patches/"]
 
 [lib]
 name = "remoted"
@@ -121,3 +121,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # session to a plain desktop. Release builds are not affected.
 [profile.dev.package."*"]
 opt-level = 2
+
+# The drive library's Linux rename only compiled with glibc; this copy also builds the static
+# musl binaries (Docker image, release download). Drop it once upstream has the fix.
+[patch.crates-io]
+ironrdp-rdpdr-native = { path = "patches/ironrdp-rdpdr-native" }

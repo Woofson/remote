@@ -13,6 +13,7 @@ RUN apk add --no-cache build-base cmake perl pkgconf linux-headers openssl-dev z
 
 WORKDIR /build
 COPY Cargo.toml Cargo.lock build.rs ./
+COPY patches ./patches
 COPY src ./src
 COPY frontend ./frontend
 COPY assets ./assets
