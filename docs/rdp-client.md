@@ -223,6 +223,14 @@ animation playing for 20 s, LAN mode):
 | Card draws, software encoding | 12% | 32 | 86 MB |
 | Card draws and encodes | 15% | 36 | 22 MB |
 
+Turning a model in a 3D CAD program for 20 s on the same host (all three policies):
+
+| | Server CPU | Pictures per second | To the browser |
+|---|---|---|---|
+| Video | 13% | about 30 | 5-7 MB |
+| No video, internet mode (pictures compressed) | 170% | 35 | 337 MB |
+| No video, LAN mode | 82% | 35 | 2,353 MB |
+
 ## Syncing with a new upstream release
 
 Since `ironrdp-client` 0.3.0 the upstream engine is far larger than Remote needs (see

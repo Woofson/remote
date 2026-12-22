@@ -15,13 +15,15 @@
 
 Remote is a web gateway for remote access. You open RDP and VNC desktops, SSH and Telnet terminals, and shells on the server itself in your browser, side by side in one workspace. Nothing needs to be installed on the computer you work from.
 
-It also works as a small VDI: a Home page with each person's desktops and apps as tiles, single Windows apps without the desktop around them, and virtual machines that start when someone connects and shut down or pause when nobody uses them. Web pages on your network, such as admin pages and dashboards, open as web apps in the same workspace, so their ports stay closed to the internet.
+It also works as a small VDI: a Home page with each person's desktops and apps as tiles, single Windows apps without the desktop around them, smooth video from Windows (also from a graphics card, for 3D and drawing programs), and virtual machines that start when someone connects and shut down or pause when nobody uses them. Web pages on your network, such as admin pages and dashboards, open as web apps in the same workspace, so their ports stay closed to the internet.
 
 It is a single Rust program with the web interface built in and an embedded SQLite database.
 
 | Home page | Single apps |
 | :---: | :---: |
 | ![Home page with pinned, desktop, app and terminal tiles](assets/screenshots/home.webp) | ![A single Windows app (Notepad) without the desktop around it](assets/screenshots/single-app.webp) |
+| **Video from Windows** | **Graphics cards** |
+| ![A Windows desktop playing an animation as video, with video shown in the session's header](assets/screenshots/video.webp) | ![The Video and graphics cards guide, at the three Windows settings for a graphics card](assets/screenshots/video-guide.webp) |
 | **Web apps** | **Who is using what** |
 | ![A dashboard from the local network opened as a web app in a pane, in dark mode](assets/screenshots/web-app.webp) | ![Connections list with an In use badge and who is using it](assets/screenshots/in-use.webp) |
 | **Built-in help** | **Guided tour** |
@@ -40,7 +42,7 @@ It is a single Rust program with the web interface built in and an embedded SQLi
 ## Features
 
 **Connections**
-- **RDP** (IronRDP): NLA/CredSSP and TLS (and, per connection, the old security of Windows XP and Server 2003 for trusted networks), `DOMAIN\user` logins, clipboard, sound playback in the browser, printing to a PDF that opens in the browser (saved in your Files, Prints folder), your microphone for calls and dictation (live only while a program in Windows records, with a mute button), resolution that follows the pane size, and quality presets (wallpaper, window contents while dragging, animations, themes, font smoothing).
+- **RDP** (IronRDP): NLA/CredSSP and TLS (and, per connection, the old security of Windows XP and Server 2003 for trusted networks), `DOMAIN\user` logins, clipboard, sound playback in the browser, printing to a PDF that opens in the browser (saved in your Files, Prints folder), your microphone for calls and dictation (live only while a program in Windows records, with a mute button), resolution that follows the pane size, and quality presets (wallpaper, window contents while dragging, animations, themes, font smoothing). **Video**: Windows sends moving things (videos, animations, 3D programs) as H.264 video, which Remote passes on untouched and the browser plays with the device's own decoder (on https pages), for shared sessions and recordings too; with a graphics card in the Windows computer, the card can draw the session and make the video. The session's header shows whether video is on, or why not ([guide](docs/video.md)).
 - **VNC** (RFB 3.8): Raw, CopyRect, Hextile, Zlib and ZRLE encodings, VNC password and VeNCrypt TLS/X.509, clipboard.
 - **SSH**: password, key or OpenSSH certificate login, plus SFTP file browsing.
 - **Telnet**.

@@ -76,6 +76,16 @@ Measured with an entry-level workstation graphics card, an animation playing in 
 | Card draws, Windows makes the video | 32 | 12% | 86 MB |
 | Card draws and makes the video | 36 | 15% | 22 MB |
 
+Turning a model in a 3D drawing program for 20 seconds, on the same computer with all three settings on:
+
+| | Pictures per second | Remote's server | Sent to the browser |
+| :--- | :--- | :--- | :--- |
+| Video | about 30 | 13% | 5–7 MB |
+| Without video, network setting *Internet* | 35 | 170% | 337 MB |
+| Without video, network setting *Local network* | 35 | 82% | 2,353 MB |
+
+Without video, the browser only keeps up like this when it is next to the server: 337 MB in 20 seconds is more than most internet connections carry.
+
 ## Virtual machines
 
 A virtual machine has no graphics card of its own. For the card's benefits, give the machine one:
