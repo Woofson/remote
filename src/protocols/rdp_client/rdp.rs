@@ -100,6 +100,9 @@ pub enum RdpInputEvent {
     VideoDecoded { seq: u32, size: Option<(u16, u16)> },
     /// Remote addition (#52): the browser lost the video; start the graphics channel over.
     VideoRestart,
+    /// Remote addition (#52): allow video (`true`) or not, as long as someone watching cannot
+    /// play it. Windows keeps to what was agreed when it connected, so the session reconnects.
+    VideoAllowed(bool),
     /// Remote addition (#50): the app bar acts on one window.
     AppWindow { id: u32, action: AppWindowAction },
     /// Remote addition (#50): start another program in this RemoteApp session.
@@ -220,6 +223,7 @@ impl RdpClient {
                     self.config.connector.desktop_size.width = width;
                     self.config.connector.desktop_size.height = height;
                 }
+                Ok(RdpControlFlow::ReconnectForVideo) => {}
                 Ok(RdpControlFlow::TerminatedGracefully(reason)) => {
                     let _ = self
                         .output_event_sender
@@ -750,6 +754,8 @@ where
 
 enum RdpControlFlow {
     ReconnectWithNewSize { width: u16, height: u16 },
+    /// Remote addition (#52): video switched on or off for everyone watching.
+    ReconnectForVideo,
     TerminatedGracefully(GracefulDisconnectReason),
 }
 
@@ -1116,6 +1122,15 @@ async fn active_session(
                         graphics_restart(&mut active_stage)?
                     }
                     RdpInputEvent::VideoRestart => Vec::new(),
+                    RdpInputEvent::VideoAllowed(allow) => {
+                        // A restart of the graphics channel with video switched off is confirmed
+                        // by Windows but not kept to (tested on Windows 11): reconnect instead.
+                        if video.as_ref().is_some_and(|link| link.set_allowed(allow)) {
+                            info!(allow, "Graphics pipeline: reconnecting to switch video for everyone watching");
+                            return Ok(RdpControlFlow::ReconnectForVideo);
+                        }
+                        Vec::new()
+                    }
                     RdpInputEvent::RefreshScreen => {
                         use ironrdp_pdu::geometry::InclusiveRectangle;
                         use ironrdp_pdu::rdp::headers::ShareDataPdu;
@@ -1316,7 +1331,7 @@ async fn active_session(
                     .await
                     .map_err(|e| ironrdp_session::custom_err!("output_event_sender", e))?;
             }
-            if let Some(pkt) = link.take_packet() {
+            for pkt in link.take_packets() {
                 output_event_sender
                     .send(RdpOutputEvent::Graphics(pkt))
                     .await

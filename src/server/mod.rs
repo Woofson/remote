@@ -3393,8 +3393,8 @@ pub async fn ws_tunnel_handler(
                     app_launcher: app_program.is_some().then_some(app_launcher).flatten(),
                     app_program,
                     app_folder,
-                    // Recordings keep pictures, so a recorded session stays without video for now.
-                    video: query.video == Some(1) && !must_record,
+                    // Recordings keep the video as it came (#52), so recorded sessions have it too.
+                    video: query.video == Some(1),
                     internet: crate::protocols::hub::PictureMode::from_settings(&conn_rec.settings_json)
                         == crate::protocols::hub::PictureMode::Internet,
                 };

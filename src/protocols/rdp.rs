@@ -1015,6 +1015,10 @@ pub async fn handle_rdp_session(socket: WebSocket, params: RdpConnectionParams) 
                                     physical_size: None,
                                 });
                             }
+                        } else if msg_type == Some("video_allowed") {
+                            // Video (#52): off while someone watching cannot play it.
+                            let on = val.get("on").and_then(|v| v.as_bool()).unwrap_or(true);
+                            let _ = input_sender_rx.send(RdpInputEvent::VideoAllowed(on));
                         } else if msg_type == Some("video_restart") {
                             // Video (#52): the browser lost the video and needs a fresh start.
                             let _ = input_sender_rx.send(RdpInputEvent::VideoRestart);

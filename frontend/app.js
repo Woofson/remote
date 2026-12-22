@@ -2714,7 +2714,7 @@ function connectToTarget(connectionId, opts = {}) {
   const wsBase = new URL('ws/tunnel/', location.href);
   wsBase.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = conn.shareToken
-    ? `${new URL(`ws/share/${encodeURIComponent(conn.shareToken)}`, wsBase.href.replace(/ws\/tunnel\/$/, '')).href}?token=${encodeURIComponent(state.jwtToken)}`
+    ? `${new URL(`ws/share/${encodeURIComponent(conn.shareToken)}`, wsBase.href.replace(/ws\/tunnel\/$/, '')).href}?token=${encodeURIComponent(state.jwtToken)}${videoPlayback.ok ? '&video=1' : ''}`
     : `${wsBase.href}${conn.id}?token=${encodeURIComponent(state.jwtToken)}&width=${initW}&height=${initH}&cols=${cols}&rows=${rows}${conn.protocol === 'rdp' ? `&kbd=${encodeURIComponent(effectivePaneKbdLayout(paneIndex))}${videoPlayback.ok ? '&video=1' : ''}` : ''}${conn.protocol === 'web' ? `&dark=${remoteIsDark() ? 1 : 0}` : ''}`;
 
   const ws = new WebSocket(wsUrl);
@@ -3116,10 +3116,13 @@ if (window.isSecureContext && typeof VideoDecoder !== 'undefined') {
  * video decoder. Each decoded picture is answered with [0x13, seq, width, height], so
  * Windows never runs ahead of what this browser can show.
  */
-function createGraphicsScreen(ws, canvas, ctx, frameArrived) {
+function createGraphicsScreen(ws, canvas, ctx, frameArrived, playback = false) {
   const surfaces = new Map(); // id -> { c, x, w, h, ox, oy, mapped, dirty }
   const cache = new Map(); // slot -> canvas
   const frames = []; // decoded pictures not yet drawn, oldest first: { tag, frame }
+  let frameWaiters = []; // a recording being played waits here for a picture still decoding
+  let rgbCopy = null; // the picture drawn in pieces, converted once
+  let rgbOf = null; // ...and which picture that is
   let waiting = []; // pictures given to the decoder and not yet out, in order
   let decoder = null;
   let codec = '';
@@ -3167,6 +3170,9 @@ function createGraphicsScreen(ws, canvas, ctx, frameArrived) {
         frames.push({ tag: seq & 0xff, frame });
         // Pictures Windows never asks to draw are let go of, so video memory is not held.
         while (frames.length > 16) frames.shift().frame.close();
+        const ready = frameWaiters;
+        frameWaiters = [];
+        ready.forEach((ok) => ok());
         answer(seq, Math.max(frame.codedWidth, frame.displayWidth), Math.max(frame.codedHeight, frame.displayHeight));
       },
       error: () => {
@@ -3252,10 +3258,26 @@ function createGraphicsScreen(ws, canvas, ctx, frameArrived) {
     }
   }
 
-  function paintVideo(s, tag, sx, sy, x, y, w, h) {
+  async function paintVideo(s, tag, sx, sy, x, y, w, h) {
+    // Live, Remote only asks to draw a picture once it is decoded. A recording plays faster
+    // than that, so there the picture may still be decoding: wait for it (briefly).
+    for (let i = 0; playback && i < 50 && waiting.length && !frames.some((f) => f.tag === tag); i++) {
+      await new Promise((ok) => { frameWaiters.push(ok); setTimeout(ok, 40); });
+    }
     while (frames.length && frames[0].tag !== tag) frames.shift().frame.close();
     if (!frames.length) return;
-    s.x.drawImage(frames[0].frame, sx, sy, w, h, x, y, w, h);
+    const f = frames[0];
+    // Windows can draw one picture in many pieces (full-screen video mode). Each draw from
+    // the video picture converts all of it to screen colours, so from the second piece on,
+    // the pieces come from one converted copy.
+    f.pieces = (f.pieces || 0) + 1;
+    if (f.pieces === 2) {
+      const fw = f.frame.displayWidth, fh = f.frame.displayHeight;
+      if (!rgbCopy || rgbCopy.width !== fw || rgbCopy.height !== fh) rgbCopy = makeCanvas(fw, fh);
+      rgbCopy.getContext('2d').drawImage(f.frame, 0, 0);
+      rgbOf = f;
+    }
+    s.x.drawImage(f.pieces > 1 && rgbOf === f ? rgbCopy : f.frame, sx, sy, w, h, x, y, w, h);
     markDirty(s, x, y, x + w, y + h);
   }
 
@@ -3275,10 +3297,56 @@ function createGraphicsScreen(ws, canvas, ctx, frameArrived) {
     if (drew) frameArrived();
   }
 
+  const readPng = (u8, from, len) => createImageBitmap(new Blob([u8.subarray(from, from + len)], { type: 'image/png' }),
+    { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+
+  // The PNG bitmaps of a packet are unpacked side by side, then drawn in order.
+  function startPngs(u8, dv) {
+    const started = new Map(); // where the data starts -> the picture, being unpacked
+    const end = u8.length;
+    let at = 1;
+    while (at < end) {
+      const op = u8[at++];
+      switch (op) {
+        case 0x01: case 0x0e: case 0x0f: break;
+        case 0x02: at += 4; break;
+        case 0x03: case 0x05: at += 6; break;
+        case 0x04: case 0x0a: at += 2; break;
+        case 0x06: at += 7 + dv.getUint16(at + 5) * 8; break;
+        case 0x07: at += 14 + dv.getUint16(at + 12) * 4; break;
+        case 0x08: at += 12; break;
+        case 0x09: at += 6 + dv.getUint16(at + 4) * 4; break;
+        case 0x0b: {
+          const len = dv.getUint32(at + 11);
+          if (u8[at + 10] === 1 && at + 15 + len <= end) {
+            const p = readPng(u8, at + 15, len);
+            p.catch(() => {});
+            started.set(at + 15, p);
+          }
+          at += 15 + len;
+          break;
+        }
+        case 0x0c: at += 8 + dv.getUint32(at + 4); break;
+        case 0x0d: at += 15; break;
+        default: return started;
+      }
+    }
+    return started;
+  }
+
+  const prepared = new WeakMap(); // packet -> its PNG bitmaps, already being unpacked
+
+  /** Start unpacking a packet's PNG bitmaps ahead of drawing it (recording playback). */
+  function prepare(buf) {
+    if (!prepared.has(buf)) prepared.set(buf, startPngs(new Uint8Array(buf), new DataView(buf)));
+  }
+
   async function handle(buf) {
     const dv = new DataView(buf);
     const u8 = new Uint8Array(buf);
     const end = buf.byteLength;
+    const pngs = prepared.get(buf) || startPngs(u8, dv);
+    prepared.delete(buf);
     let at = 1;
     const r16 = () => { const v = dv.getUint16(at, false); at += 2; return v; };
     const r32 = () => { const v = dv.getUint32(at, false); at += 4; return v; };
@@ -3359,8 +3427,7 @@ function createGraphicsScreen(ws, canvas, ctx, frameArrived) {
           if (!s || at > end) break;
           if (kind === 1) {
             try {
-              const bm = await createImageBitmap(new Blob([u8.subarray(from, from + len)], { type: 'image/png' }),
-                { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+              const bm = await (pngs.get(from) || readPng(u8, from, len));
               s.x.drawImage(bm, x, y);
               bm.close();
             } catch (e) {}
@@ -3381,7 +3448,7 @@ function createGraphicsScreen(ws, canvas, ctx, frameArrived) {
           const s = surfaces.get(r16());
           const tag = u8[at++];
           const sx = r16(); const sy = r16(); const x = r16(); const y = r16(); const w = r16(); const h = r16();
-          if (s) paintVideo(s, tag, sx, sy, x, y, w, h);
+          if (s) await paintVideo(s, tag, sx, sy, x, y, w, h);
           break;
         }
         case 0x0e: // the video starts over at its next key frame
@@ -3401,7 +3468,7 @@ function createGraphicsScreen(ws, canvas, ctx, frameArrived) {
     decoder = null;
   }
 
-  return { handle, close };
+  return { handle, prepare, close };
 }
 
 function setupGraphicsProtocol(pane, ws, bodyEl) {

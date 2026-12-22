@@ -12,6 +12,11 @@
 //!
 //! Plaintext events: `[u32 time ms][u8 kind][u32 length][payload]`, kind 0 = picture update
 //! (as sent to the browser), kind 1 = screen size (`u16 width, u16 height`).
+//!
+//! With video from Windows (#52) the updates are graphics commands (packet 0x07), which the
+//! writer cannot turn into a whole picture without decoding the video. There the session
+//! starts its graphics channel over about once a minute (`Recorder::wants_fresh_start`), and
+//! each start, which clears everything and redraws from a key frame, is the seek point.
 
 use super::{chunk_aad, unlock, ChunkWriter, Cmd, Finisher, CHUNK_SECS, MAX_CHUNK};
 use aes_gcm::aead::{Aead, Payload};
@@ -26,10 +31,13 @@ use tracing::warn;
 
 pub(super) const MAGIC: &[u8] = b"REMOTEREC2";
 const FLAG_SEEK: u8 = 1;
+/// Graphics commands with video (#52), and the command that starts the channel over.
+pub(super) const PACKET_COMMANDS: u8 = 0x07;
+const COMMAND_START: u8 = 0x01;
 const EV_PICTURE: u8 = 0;
 const EV_SIZE: u8 = 1;
 /// A new seek point at most this often while the picture changes...
-const SEEK_SECS: u64 = 60;
+pub(super) const SEEK_SECS: u64 = 60;
 /// ...or once this many bytes of updates were recorded since the last one.
 const SEEK_BYTES: usize = 64 * 1024 * 1024;
 /// Write a chunk once this much is waiting (or every few seconds).
@@ -137,6 +145,11 @@ impl Screen {
     }
 }
 
+/// Graphics commands that start the channel over (always at the start of their packet).
+pub(super) fn starts_over(packet: &[u8]) -> bool {
+    packet.len() >= 2 && packet[0] == PACKET_COMMANDS && packet[1] == COMMAND_START
+}
+
 fn push_event(buf: &mut Vec<u8>, t_ms: u32, kind: u8, payload: &[u8]) {
     buf.extend_from_slice(&t_ms.to_le_bytes());
     buf.push(kind);
@@ -160,6 +173,8 @@ pub(super) fn write_loop(rx: mpsc::Receiver<Cmd>, mut w: ChunkWriter, queued: Ar
     let mut last_seek = Instant::now();
     let mut bytes_since_seek = 0usize;
     let mut failed = false;
+    // With video (#52) seek points are the channel's fresh starts, not pictures made here.
+    let mut commands = false;
 
     let flush = |w: &mut ChunkWriter, cur: &mut Pending, failed: &mut bool| {
         if !cur.buf.is_empty() && !*failed {
@@ -183,6 +198,26 @@ pub(super) fn write_loop(rx: mpsc::Receiver<Cmd>, mut w: ChunkWriter, queued: Ar
                 screen.resize(wd, ht);
                 seek_now = true;
             }
+            Ok(Cmd::Packet(p)) if p.first() == Some(&PACKET_COMMANDS) => {
+                queued.fetch_sub(p.len(), Ordering::Relaxed);
+                commands = true;
+                if screen.w > 0 {
+                    if starts_over(&p) {
+                        // Close the current chunk; the start opens a seek point with the size.
+                        flush(&mut w, &mut cur, &mut failed);
+                        last_flush = Instant::now();
+                        cur.flags = FLAG_SEEK;
+                        cur.t_ms = now_ms;
+                        push_event(&mut cur.buf, now_ms, EV_SIZE, &[(screen.w as u16).to_le_bytes(), (screen.h as u16).to_le_bytes()].concat());
+                    } else if cur.buf.is_empty() {
+                        cur.t_ms = now_ms;
+                    }
+                    // Plain bitmaps are stored as PNG, also small ones: on this desktop about 40%
+                    // smaller on disk than plain ones packed, and far less to unpack when played.
+                    let p = crate::protocols::rdp_client::graphics::with_png_bitmaps(&p, 256).unwrap_or(p);
+                    push_event(&mut cur.buf, now_ms, EV_PICTURE, &p);
+                }
+            }
             Ok(Cmd::Packet(p)) => {
                 queued.fetch_sub(p.len(), Ordering::Relaxed);
                 if screen.w > 0 {
@@ -197,7 +232,7 @@ pub(super) fn write_loop(rx: mpsc::Receiver<Cmd>, mut w: ChunkWriter, queued: Ar
             }
             _ => {}
         }
-        if seek_now && !stop {
+        if seek_now && !stop && !commands {
             // Close the current chunk, then start a seek point: size + the whole screen.
             flush(&mut w, &mut cur, &mut failed);
             last_flush = Instant::now();

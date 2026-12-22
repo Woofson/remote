@@ -7,6 +7,8 @@ use crate::protocols::hub::Guest;
 #[derive(Deserialize)]
 pub struct ShareWsQuery {
     pub token: Option<String>,
+    /// Remote desktops (#52): 1 when the viewer's browser can play H.264 video.
+    pub video: Option<u8>,
 }
 
 /// Admin rules (#32): sharing off stops joining with links already given out; view-only
@@ -61,6 +63,7 @@ pub async fn ws_share_handler(
         .ok_or_else(|| (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unknown user" }))))?;
     let name = user.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| user.username.clone());
     Ok(ws.on_upgrade(move |socket| async move {
-        let _ = link.attach(Guest { user_id: user.id, name, ws: socket }).await;
+        let video = query.video == Some(1);
+        let _ = link.attach(Guest { user_id: user.id, name, ws: socket, video }).await;
     }))
 }

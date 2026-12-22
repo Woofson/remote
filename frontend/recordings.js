@@ -466,7 +466,8 @@ function closeRecordingPlayer() {
   if (p.exporting) p.exporting.cancelled = true;
   if (p.g) {
     p.g.token++;
-    if (p.g.canvas) p.g.canvas.remove();
+    p.g.queue = null;
+    if (p.g.canvas) { recResetScreen(p.g.canvas); p.g.canvas.remove(); }
     p.g = null;
   }
   p.mode = null;
@@ -621,9 +622,40 @@ async function recFetchSegment(recId, n) {
   return recParseEvents(await recInflate(await res.arrayBuffer()));
 }
 
-/** Draw one event on a canvas, the same way a live session is drawn. */
+/** An event's graphics commands as their own buffer (made once, also when prepared ahead). */
+function recCommands(buf, ev) {
+  if (!ev.cmds) ev.cmds = buf.slice(ev.off, ev.off + ev.len);
+  const cmds = ev.cmds;
+  ev.cmds = null;
+  return cmds;
+}
+
+/** Start unpacking the pictures of an event that will be drawn soon. */
+function recPrepare(canvas, buf, ev) {
+  if (!canvas.recScreen || ev.kind !== 0 || ev.cmds || ev.len < 1 || new Uint8Array(buf, ev.off, 1)[0] !== 0x07) return;
+  ev.cmds = buf.slice(ev.off, ev.off + ev.len);
+  canvas.recScreen.prepare(ev.cmds);
+}
+
+/** A recording is played without a session: nothing is answered. */
+const REC_NO_SOCKET = { readyState: 3, send() {} };
+
+/** Forget a canvas's screen built from graphics commands (before playing from another place). */
+function recResetScreen(canvas) {
+  if (canvas.recScreen) canvas.recScreen.close();
+  canvas.recScreen = null;
+}
+
+/**
+ * Draw one event on a canvas, the same way a live session is drawn. Graphics commands with
+ * video (#52) may finish later: then a promise is returned, and the next event must wait.
+ */
 function recApplyEvent(canvas, ctx, buf, ev) {
   const dv = new DataView(buf, ev.off, ev.len);
+  if (ev.kind === 0 && ev.len >= 1 && dv.getUint8(0) === 0x07) {
+    if (!canvas.recScreen) canvas.recScreen = createGraphicsScreen(REC_NO_SOCKET, canvas, ctx, () => {}, true);
+    return canvas.recScreen.handle(recCommands(buf, ev));
+  }
   if (ev.kind === 1) {
     if (ev.len >= 4) {
       canvas.width = dv.getUint16(0, true);
@@ -731,6 +763,7 @@ async function recGraphicsSeek(t) {
   let n = 0;
   while (n + 1 < g.segments.length && g.segments[n + 1] <= t) n++;
   const token = ++g.token;
+  g.waiting = false; // a piece still loading for the old place no longer holds playback up
   p.clock = t;
   recUpdateControls();
   let data;
@@ -744,11 +777,49 @@ async function recGraphicsSeek(t) {
   g.seg = n;
   g.data = data;
   g.pos = 0;
+  // A new place to play from: what was still being drawn for the old one is dropped.
+  recResetScreen(g.canvas);
+  g.queue = { token, pending: 0, items: [], running: false };
   while (g.pos < data.ev.length && data.ev[g.pos].t <= p.clock) {
-    recApplyEvent(g.canvas, g.ctx, data.buf, data.ev[g.pos++]);
+    recGraphicsApply(g, data.buf, data.ev[g.pos++]);
   }
   if (n + 1 < g.segments.length) recGraphicsPiece(n + 1).catch(() => {});
   recUpdateControls();
+}
+
+/**
+ * Draw an event in order. Graphics commands with video (#52) can finish later; then the
+ * events after them wait their turn, so the picture is still drawn in order. While one is
+ * drawn, the pictures of the next few are already unpacked.
+ */
+const REC_LOOK_AHEAD = 40;
+function recGraphicsApply(g, buf, ev) {
+  const q = g.queue || (g.queue = { token: g.token, pending: 0, items: [], running: false });
+  if (!q.items) Object.assign(q, { items: [], running: false });
+  if (!q.running) {
+    const r = recApplyEvent(g.canvas, g.ctx, buf, ev);
+    if (!r || typeof r.then !== 'function') return;
+    q.running = true;
+    q.pending = 1;
+    recGraphicsRun(g, q, r);
+    return;
+  }
+  q.items.push([buf, ev]);
+  q.pending++;
+  if (q.items.length <= REC_LOOK_AHEAD) recPrepare(g.canvas, buf, ev);
+}
+
+async function recGraphicsRun(g, q, first) {
+  try { await first; } catch (e) {}
+  q.pending--;
+  while (q.items.length && q === g.queue) {
+    const [buf, ev] = q.items.shift();
+    const ahead = q.items[REC_LOOK_AHEAD - 1];
+    if (ahead) recPrepare(g.canvas, ahead[0], ahead[1]);
+    try { await recApplyEvent(g.canvas, g.ctx, buf, ev); } catch (e) {}
+    q.pending--;
+  }
+  q.running = false;
 }
 
 /** Time of the next event (in this piece or the next), or null at the end. */
@@ -764,13 +835,15 @@ function recGraphicsFrame(now) {
   if (!p.playing || !g) return;
   const dt = ((now - p.lastFrame) / 1000) * p.speed;
   p.lastFrame = now;
-  if (!g.waiting && g.data) {
+  // Drawing behind (many pictures to unpack, or a jump into video): the clock waits for it.
+  const behind = g.queue && g.queue.pending > 30;
+  if (!g.waiting && g.data && !behind) {
     p.clock += dt;
     // "Skip pauses": jump over long quiet stretches.
     const next = recGraphicsNextTime();
     if (p.skipIdle && next !== null && next - p.clock > REC_IDLE_CAP) p.clock = next - REC_IDLE_CAP;
     while (g.data && g.pos < g.data.ev.length && g.data.ev[g.pos].t <= p.clock) {
-      recApplyEvent(g.canvas, g.ctx, g.data.buf, g.data.ev[g.pos++]);
+      recGraphicsApply(g, g.data.buf, g.data.ev[g.pos++]);
     }
     // End of this piece: carry on with the next one once it is loaded.
     if (g.data && g.pos >= g.data.ev.length && g.seg + 1 < g.segments.length && p.clock >= g.segments[g.seg + 1]) {
@@ -1034,7 +1107,7 @@ async function exportRecordingVideo() {
         // The picture before this change is shown up to now: give it a frame if it changed.
         if (dirty && vt - lastFrame >= step) await emit(Math.max(stateMs, lastFrame + 1, 0));
         // `work` follows the remote screen's own size; frames are scaled to the video size.
-        recApplyEvent(work, wctx, piece.buf, ev);
+        await recApplyEvent(work, wctx, piece.buf, ev);
         stateMs = vt;
         dirty = true;
       }
@@ -1044,6 +1117,7 @@ async function exportRecordingVideo() {
     }
     if (job.cancelled) {
       encoder.close();
+      recResetScreen(work);
       showToast('Video cancelled', 'info');
       return;
     }
@@ -1052,6 +1126,7 @@ async function exportRecordingVideo() {
     await emit(endMs); // hold the last picture to the end
     await encoder.flush();
     encoder.close();
+    recResetScreen(work);
     if (failure) throw failure;
     const blob = writer.finish(endMs + step);
     const stamp = new Date(rec.started_at).toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');

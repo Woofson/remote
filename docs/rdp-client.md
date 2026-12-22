@@ -167,8 +167,7 @@ pipeline's graphics reset instead of a reactivation.
 
 When the browser can play H.264 (`VideoDecoder`, which browsers offer on HTTPS pages and on
 `localhost` only), it opens the session with `video=1`, and Remote offers Windows the same
-channel versions with video allowed (`offered_video_capabilities`). Recorded sessions stay
-without video for now. Windows decides on its own when to use video: for moving content
+channel versions with video allowed (`offered_video_capabilities`). Windows decides on its own when to use video: for moving content
 (a playing video, an animation) it switches the screen to H.264, and for text and windows
 it goes back to its picture formats.
 
@@ -196,6 +195,33 @@ animation playing for 20 s, LAN mode):
 |---|---|---|---|
 | Pictures (graphics channel, no video) | 77% | 18.8 MB | 2,704 MB |
 | Video to the browser | 13% | 5.7 MB | 5.6 MB |
+
+### Viewers, recordings and graphics cards
+
+- **Viewers who cannot play video.** A share link viewer's browser says whether it plays
+  video (`video=1` on the share socket). While anyone watching cannot, the hub sends
+  `video_allowed: false` and the engine reconnects to Windows with video switched off
+  (`ReconnectForVideo`), and on again once they leave. A restart of the graphics channel
+  with `AVC_DISABLED` is not enough: Windows 11 confirms it and keeps sending H.264.
+- **Recordings** keep the graphics commands (packet 0x07) as sent, video included. The
+  recording cannot make a whole picture without decoding the video, so a place to jump to
+  is each fresh start of the channel: every start begins a packet of its own, and the hub
+  asks for one about once a minute, in a quiet moment (no video for 3 s, at most 3 minutes
+  apart), since Windows sends moving parts as bitmaps for a few seconds after a start.
+  Plain bitmaps are stored as PNG from 256 pixels (`with_png_bitmaps`); live, on the local
+  network, they stay plain, which the browser draws fastest. The player draws in order and
+  unpacks the pictures of the next 40 events ahead; its clock waits while drawing is behind.
+- **Graphics cards.** Windows uses the card's video encoder only with the group policies
+  "Use hardware graphics adapters for all Remote Desktop Services sessions", "Configure
+  H.264/AVC hardware encoding" and "Prioritize H.264/AVC 444 graphics mode". It then sends
+  the whole screen as two-stream video (AVC444v2); the browser shows the main stream.
+  Measured on Windows 11 with an entry-level workstation graphics card, the same animation:
+
+| | Server CPU | Pictures per second | 97 s recorded |
+|---|---|---|---|
+| No card (test VM) | 15% | mixed with bitmaps | 500-700 MB |
+| Card draws, software encoding | 12% | 32 | 86 MB |
+| Card draws and encodes | 15% | 36 | 22 MB |
 
 ## Syncing with a new upstream release
 

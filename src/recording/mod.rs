@@ -82,6 +82,11 @@ pub struct Recorder {
     queued: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     /// Desktop: updates were dropped; the picture must be redrawn in full.
     lost: bool,
+    /// Desktop with video (#52): when the graphics channel last started over (a place playback
+    /// can start from), when the session was last asked for one, and when video last came.
+    fresh_start: Option<Instant>,
+    asked_fresh: Instant,
+    last_video: Option<Instant>,
 }
 
 impl Recorder {
@@ -152,14 +157,32 @@ impl Recorder {
         };
         spawned.map_err(|e| format!("Cannot start the recording writer: {e}"))?;
 
-        Ok(Recorder { tx, started, utf8_carry: Vec::new(), finished: false, graphics: s.graphics, queued, lost: false })
+        Ok(Recorder {
+            tx,
+            started,
+            utf8_carry: Vec::new(),
+            finished: false,
+            graphics: s.graphics,
+            queued,
+            lost: false,
+            fresh_start: None,
+            asked_fresh: Instant::now(),
+            last_video: None,
+        })
     }
 
-    /// Desktop: a picture update the browser was sent (tiles, copies; not sound).
+    /// Desktop: a picture update the browser was sent (tiles, copies, graphics commands with
+    /// video; not sound).
     pub fn picture(&mut self, packet: &[u8]) {
         use std::sync::atomic::Ordering;
-        if !self.graphics || !matches!(packet.first(), Some(0x01..=0x03)) {
+        if !self.graphics || !matches!(packet.first().copied(), Some(0x01..=0x03 | graphics::PACKET_COMMANDS)) {
             return;
+        }
+        if graphics::starts_over(packet) {
+            self.fresh_start = Some(Instant::now());
+        }
+        if packet[0] == graphics::PACKET_COMMANDS && crate::protocols::rdp_client::graphics::carries_video(packet) {
+            self.last_video = Some(Instant::now());
         }
         if self.queued.load(Ordering::Relaxed) + packet.len() > MAX_QUEUED {
             // The disk cannot keep up: skip, and redraw in full once it has caught up.
@@ -182,6 +205,22 @@ impl Recorder {
     pub fn take_resync(&mut self) -> bool {
         if self.lost && self.queued.load(std::sync::atomic::Ordering::Relaxed) < MAX_QUEUED / 4 {
             self.lost = false;
+            return true;
+        }
+        false
+    }
+
+    /// Desktop with video (#52): true about once a minute; the session should then start its
+    /// graphics channel over, which gives playback a place to start from (the recording
+    /// cannot make a whole picture itself without decoding the video). After a start Windows
+    /// sends moving parts as bitmaps for some seconds, so it waits for a quiet moment (no
+    /// video for a few seconds), up to three times as long.
+    pub fn wants_fresh_start(&mut self) -> bool {
+        let Some(last) = self.fresh_start else { return false };
+        let every = Duration::from_secs(graphics::SEEK_SECS);
+        let quiet = self.last_video.is_none_or(|t| t.elapsed() >= Duration::from_secs(3));
+        if last.elapsed() >= every && self.asked_fresh.elapsed() >= every && (quiet || last.elapsed() >= every * 3) {
+            self.asked_fresh = Instant::now();
             return true;
         }
         false

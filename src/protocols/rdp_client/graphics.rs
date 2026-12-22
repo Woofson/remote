@@ -147,6 +147,89 @@ struct LinkState {
     pending: VecDeque<u32>,
     /// The browser's answers: picture size, or `None` when it could not decode the picture.
     decoded: HashMap<u32, Option<(u16, u16)>>,
+    /// Where in `out` the channel started over: each start begins a packet of its own, so a
+    /// recording can be played from there.
+    starts: Vec<usize>,
+}
+
+/// Where the command at `at` in a packet ends, or `None` when it cannot be read.
+fn command_end(packet: &[u8], at: usize) -> Option<usize> {
+    let be16 = |at: usize| packet.get(at..at + 2).map(|b| usize::from(u16::from_be_bytes([b[0], b[1]])));
+    let be32 = |at: usize| packet.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    let body = at + 1;
+    let end = match *packet.get(at)? {
+        op::START | op::VIDEO_RESET | op::END_FRAME => body,
+        op::RESET => body + 4,
+        op::CREATE | op::MAP => body + 6,
+        op::DELETE | op::EVICT => body + 2,
+        op::FILL => body + 7 + be16(body + 5)? * 8,
+        op::COPY => body + 14 + be16(body + 12)? * 4,
+        op::TO_CACHE => body + 12,
+        op::FROM_CACHE => body + 6 + be16(body + 4)? * 4,
+        op::BITMAP => body + 15 + be32(body + 11)?,
+        op::VIDEO_DATA => body + 8 + be32(body + 4)?,
+        op::VIDEO_PAINT => body + 15,
+        _ => return None,
+    };
+    (end <= packet.len()).then_some(end)
+}
+
+/// The commands of a packet as (start, end) places, while they can be read.
+fn commands(packet: &[u8]) -> impl Iterator<Item = (usize, usize)> + '_ {
+    let mut at = usize::from(packet.first() == Some(&PACKET_GRAPHICS));
+    std::iter::from_fn(move || {
+        if at == 0 || at >= packet.len() {
+            return None;
+        }
+        let Some(end) = command_end(packet, at) else {
+            at = packet.len();
+            return None;
+        };
+        let cmd = (at, end);
+        at = end;
+        Some(cmd)
+    })
+}
+
+/// A packet of graphics commands carries video (recordings wait for a quiet moment before
+/// starting the channel over, as Windows sends moving parts as bitmaps for a while after).
+pub(crate) fn carries_video(packet: &[u8]) -> bool {
+    commands(packet).any(|(at, _)| packet[at] == op::VIDEO_DATA)
+}
+
+/// A packet of graphics commands with its larger plain bitmaps made PNG (the browser reads
+/// both), or `None` when there is nothing to make smaller or the packet cannot be read.
+/// Recordings use it (#52): live, on the local network, plain bitmaps cost the browser least,
+/// but on disk they are several times the size. Bitmaps from `min_pixels` are made PNG.
+pub(crate) fn with_png_bitmaps(packet: &[u8], min_pixels: usize) -> Option<Vec<u8>> {
+    let be16 = |at: usize| usize::from(u16::from_be_bytes([packet[at], packet[at + 1]]));
+    let mut out = Vec::with_capacity(packet.len() / 2);
+    let mut copied = 0; // packet[..copied] is in `out` already
+    let mut read = 1;
+    for (at, end) in commands(packet) {
+        read = end;
+        if packet[at] != op::BITMAP {
+            continue;
+        }
+        let body = at + 1;
+        let (w, h, kind) = (be16(body + 6), be16(body + 8), packet[body + 10]);
+        let data = &packet[body + 15..end];
+        let pixels = w * h;
+        if kind == 0 && pixels >= min_pixels && data.len() == pixels * 4 && data.chunks_exact(4).all(|p| p[3] == 0xFF) {
+            let rgb: Vec<u8> = data.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+            let png = crate::protocols::picture::encode_png(w, h, &rgb);
+            out.extend_from_slice(&packet[copied..body + 10]);
+            out.push(1);
+            out.extend_from_slice(&u32::try_from(png.len()).ok()?.to_be_bytes());
+            out.extend_from_slice(&png);
+            copied = end;
+        }
+    }
+    if read != packet.len() || copied == 0 {
+        return None; // unreadable, or nothing changed
+    }
+    out.extend_from_slice(&packet[copied..]);
+    Some(out)
 }
 
 /// The link between the graphics channel (which runs inside the RDP library) and Remote's
@@ -155,6 +238,9 @@ pub struct VideoLink {
     state: Mutex<LinkState>,
     /// Internet mode: larger bitmaps go as PNG.
     png: bool,
+    /// Video is offered to Windows (off while someone watching cannot play it). Windows keeps
+    /// to what was agreed when it connected, so a change takes a new connection.
+    allowed: std::sync::atomic::AtomicBool,
 }
 
 impl VideoLink {
@@ -162,19 +248,44 @@ impl VideoLink {
         Arc::new(Self {
             state: Mutex::new(LinkState::default()),
             png,
+            allowed: std::sync::atomic::AtomicBool::new(true),
         })
     }
 
-    /// The commands gathered since the last call, as one packet for the browser.
-    pub(crate) fn take_packet(&self) -> Option<Vec<u8>> {
-        let mut st = self.state.lock();
-        if st.out.is_empty() {
-            return None;
+    /// Whether video is offered to Windows on the next connection.
+    pub(crate) fn allowed(&self) -> bool {
+        self.allowed.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Allow video or not; true when that is a change (then the next connection starts with
+    /// nothing left over from this one).
+    pub(crate) fn set_allowed(&self, allow: bool) -> bool {
+        if self.allowed.swap(allow, std::sync::atomic::Ordering::Relaxed) == allow {
+            return false;
         }
-        let mut pkt = Vec::with_capacity(st.out.len() + 1);
-        pkt.push(PACKET_GRAPHICS);
-        pkt.append(&mut st.out);
-        Some(pkt)
+        *self.state.lock() = LinkState::default();
+        true
+    }
+
+    /// The commands gathered since the last call, as packets for the browser: one, or more
+    /// when the channel started over in between (a start always begins a packet).
+    pub(crate) fn take_packets(&self) -> Vec<Vec<u8>> {
+        let mut st = self.state.lock();
+        let out = std::mem::take(&mut st.out);
+        let mut cuts: Vec<usize> = std::mem::take(&mut st.starts).into_iter().filter(|&at| at > 0 && at < out.len()).collect();
+        cuts.push(out.len());
+        let mut packets = Vec::new();
+        let mut from = 0;
+        for to in cuts {
+            if to > from {
+                let mut pkt = Vec::with_capacity(to - from + 1);
+                pkt.push(PACKET_GRAPHICS);
+                pkt.extend_from_slice(&out[from..to]);
+                packets.push(pkt);
+                from = to;
+            }
+        }
+        packets
     }
 
     /// The browser's answer for picture `seq`.
@@ -268,12 +379,16 @@ impl BrowserGraphics {
 
 impl GraphicsPipelineHandler for BrowserGraphics {
     fn capabilities(&self) -> Vec<CapabilitySet> {
-        offered_video_capabilities()
+        // Without video the commands still come to the browser, just never as video.
+        if self.link.allowed() { offered_video_capabilities() } else { offered_capabilities() }
     }
 
     fn on_capabilities_confirmed(&mut self, caps: &CapabilitySet) {
         info!(?caps, "Graphics pipeline: Windows confirmed the graphics channel, video to the browser");
-        self.push(Cmd::new(op::START));
+        let mut st = self.link.state.lock();
+        let at = st.out.len();
+        st.starts.push(at);
+        st.out.push(op::START);
     }
 
     fn on_reset_graphics(&mut self, width: u32, height: u32) {
@@ -503,10 +618,10 @@ mod tests {
         let mut dec = BrowserDecoder { link: link.clone() };
         assert!(matches!(dec.submit(&[0, 0, 1, 0x65]), Ok(DecodeStatus::Pending)));
         assert!(matches!(dec.submit(&[0, 0, 1, 0x41]), Ok(DecodeStatus::Pending)));
-        let pkt = link.take_packet().expect("commands for the browser");
+        let pkt = link.take_packets().pop().expect("commands for the browser");
         assert_eq!(pkt[0], PACKET_GRAPHICS);
         assert_eq!(&pkt[1..14], &[op::VIDEO_DATA, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 1, 0x65]);
-        assert!(link.take_packet().is_none());
+        assert!(link.take_packets().is_empty());
         // The second answer arrives first: nothing until the first is in.
         link.decoded(1, Some((16, 16)));
         assert!(dec.poll_decoded().is_none());
@@ -517,5 +632,44 @@ mod tests {
             _ => panic!("second picture expected"),
         }
         assert!(!link.waiting());
+    }
+
+    #[test]
+    fn recordings_get_larger_bitmaps_as_png() {
+        let mut pkt = vec![PACKET_GRAPHICS];
+        pkt.extend(Cmd::new(op::FILL).u16(0).u8(1).u8(2).u8(3).count(1).u16(0).u16(0).u16(4).u16(4).0);
+        let big: Vec<u8> = (0..64 * 64).flat_map(|i| [(i % 251) as u8, 7, 9, 0xFF]).collect();
+        pkt.extend(Cmd::new(op::BITMAP).u16(0).u16(5).u16(6).u16(64).u16(64).u8(0).bytes(&big).0);
+        let small: Vec<u8> = [0x10, 0x10, 0x10, 0xFF].repeat(8 * 8);
+        pkt.extend(Cmd::new(op::BITMAP).u16(0).u16(1).u16(1).u16(8).u16(8).u8(0).bytes(&small).0);
+        pkt.extend(Cmd::new(op::VIDEO_DATA).u32(3).bytes(&[1, 2, 3]).0);
+        pkt.push(op::END_FRAME);
+        let out = with_png_bitmaps(&pkt, PNG_FROM_PIXELS).expect("the large bitmap becomes PNG");
+        assert!(out.len() < pkt.len() / 2);
+        // The commands before and after stay as they were.
+        assert_eq!(out[..20], pkt[..20]);
+        assert!(out.ends_with(&pkt[pkt.len() - (16 + 8 * 8 * 4 + 12 + 1)..]));
+        let png_at = 1 + 16 + 1 + 10; // packet type, the fill, the bitmap command up to its kind
+        assert_eq!(out[png_at], 1);
+        assert_eq!(&out[png_at + 5..png_at + 9], b"\x89PNG");
+        // Nothing to change, or a packet that cannot be read: left alone.
+        assert!(with_png_bitmaps(&[PACKET_GRAPHICS, op::END_FRAME], PNG_FROM_PIXELS).is_none());
+        assert!(with_png_bitmaps(&pkt[..pkt.len() - 20], PNG_FROM_PIXELS).is_none());
+        // A lower limit takes the small one too.
+        assert!(with_png_bitmaps(&pkt, 64).unwrap().len() < out.len());
+        assert!(carries_video(&pkt));
+        assert!(!carries_video(&out[..out.len() - 13]));
+    }
+
+    #[test]
+    fn a_fresh_start_begins_its_own_packet() {
+        let link = VideoLink::new(false);
+        let mut gfx = BrowserGraphics { link: link.clone() };
+        gfx.on_frame_complete(1);
+        gfx.on_capabilities_confirmed(&CapabilitySet::V10_7 { flags: CapabilitiesV107Flags::SMALL_CACHE });
+        gfx.on_frame_complete(2);
+        let packets = link.take_packets();
+        assert_eq!(packets, vec![vec![PACKET_GRAPHICS, op::END_FRAME], vec![PACKET_GRAPHICS, op::START, op::END_FRAME]]);
+        assert!(link.take_packets().is_empty());
     }
 }

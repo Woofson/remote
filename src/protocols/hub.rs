@@ -171,6 +171,8 @@ pub struct Guest {
     pub user_id: String,
     pub name: String,
     pub ws: WebSocket,
+    /// The viewer's browser can play video from Windows (#52).
+    pub video: bool,
 }
 
 enum HubCmd {
@@ -259,6 +261,7 @@ struct GuestConn {
     tx: mpsc::Sender<Message>,
     visible: bool,
     lagging: bool,
+    video: bool,
 }
 
 struct Hub {
@@ -283,6 +286,8 @@ struct Hub {
     recorder: Option<crate::recording::Recorder>,
     /// Internet mode (#40): pictures on their way to the owner's browser.
     picture_flow: Option<Arc<PictureFlow>>,
+    /// Video from Windows (#52) last allowed: off while a viewer cannot play it.
+    video_allowed: bool,
 }
 
 async fn run(
@@ -324,6 +329,7 @@ async fn run(
         links: Vec::new(),
         owner_visible: true,
         sent_visible: true,
+        video_allowed: true,
         last_init: None,
         term_buf: VecDeque::new(),
         term_buf_bytes: 0,
@@ -345,6 +351,8 @@ async fn run(
         .await;
 
     let mut expiry_tick = tokio::time::interval(std::time::Duration::from_secs(20));
+    // Recordings with video (#52): a fresh start now and then, in a quiet moment.
+    let mut fresh_tick = tokio::time::interval(std::time::Duration::from_secs(2));
     loop {
         tokio::select! {
             out = proto_out.recv() => match out {
@@ -367,8 +375,14 @@ async fn run(
                 HubCmd::Attach(guest, link_id, mode) => hub.attach(guest, link_id, mode, guest_in_tx.clone()).await,
             },
             _ = expiry_tick.tick() => hub.prune_links().await,
+            _ = fresh_tick.tick(), if hub.recorder.is_some() => {
+                if hub.recorder.as_mut().is_some_and(|rec| rec.wants_fresh_start()) {
+                    let _ = hub.proto_in.send(Message::Text(json!({ "type": "refresh" }).to_string())).await;
+                }
+            }
         }
         hub.resync_lagging().await;
+        hub.update_video().await;
     }
 
     hub.finish();
@@ -482,6 +496,19 @@ impl Hub {
                 // Too slow to follow: skip ahead and give it a fresh picture once it catches up.
                 g.lagging = true;
             }
+        }
+    }
+
+    /// Video from Windows (#52) is passed to the browsers as it is: while someone watching
+    /// cannot play it, the session asks Windows for pictures only, for everyone.
+    async fn update_video(&mut self) {
+        if self.cfg.protocol != "rdp" {
+            return;
+        }
+        let allowed = self.guests.values().all(|g| g.video);
+        if allowed != self.video_allowed {
+            self.video_allowed = allowed;
+            let _ = self.proto_in.send(Message::Text(json!({ "type": "video_allowed", "on": allowed }).to_string())).await;
         }
     }
 
@@ -603,6 +630,8 @@ impl Hub {
                         // and starts other apps in it (#50: those are checked against the owner's access).
                         Some("resize") | Some("auth") | Some("auth_cancel") | Some("app_launch") => return,
                         Some(t) if t.starts_with("share_") => return,
+                        // Only Remote itself switches video (#52), by who is watching.
+                        Some("video_allowed") => return,
                         Some("clipboard_push") if !(control && self.cfg.guest_clipboard) => return,
                         Some("refresh") => {}
                         _ if !control => return,
@@ -639,7 +668,7 @@ impl Hub {
     // ---- guests joining ----
 
     async fn attach(&mut self, guest: Guest, link_id: String, mode: ShareMode, guest_in: mpsc::Sender<(u64, Option<Message>)>) {
-        let Guest { user_id, name, ws } = guest;
+        let Guest { user_id, name, ws, video } = guest;
         let (mut sink, mut stream) = ws.split();
         if self.guests.len() >= MAX_GUESTS || !self.links.iter().any(|l| l.id == link_id) {
             let _ = sink.send(close_msg("This share link is no longer valid")).await;
@@ -673,7 +702,7 @@ impl Hub {
         });
 
         (self.cfg.on_event)(ShareEvent::Joined { guest_id: user_id.clone(), guest_name: name.clone(), mode });
-        self.guests.insert(gid, GuestConn { user_id, name, mode, link_id, tx, visible: true, lagging: false });
+        self.guests.insert(gid, GuestConn { user_id, name, mode, link_id, tx, visible: true, lagging: false, video });
         self.send_start_state(gid, false).await;
         self.update_visibility().await;
         self.push_share_state().await;
