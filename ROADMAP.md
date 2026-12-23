@@ -55,6 +55,7 @@ Day-to-day planning lives in [GitHub Issues](https://github.com/Woofson/remote/i
 - Live session sharing: invite others to watch or help in a session ([#32](https://github.com/Woofson/remote/issues/32)).
 - UltraVNC sign-in with a Windows account (MS-Logon) ([#23](https://github.com/Woofson/remote/issues/23)).
 - Several Windows apps in one session, with an app bar, program icons and much lighter remote desktop pictures ([#50](https://github.com/Woofson/remote/issues/50)).
+- Wake-on-LAN: wake a switched-off machine before connecting, or with the Wake button, confirmed on a physical machine ([#35](https://github.com/Woofson/remote/issues/35)).
 
 ---
 
@@ -63,10 +64,6 @@ Day-to-day planning lives in [GitHub Issues](https://github.com/Woofson/remote/i
 1. **Individual apps, continued**: each app window as its own floating window, then Linux apps ([#11](https://github.com/Woofson/remote/issues/11)).
 
 Builds on the Proxmox integration (#9), pools (#39), the Home page (#10), tabs (#7) and floating windows (#8).
-
-## Waiting for confirmation on real machines
-
-- Wake-on-LAN ([#35](https://github.com/Woofson/remote/issues/35)) is built and released; its issue closes once a physical machine has been woken with it.
 
 ## Later
 
