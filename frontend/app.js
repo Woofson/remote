@@ -3865,10 +3865,52 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
   }, { passive: false });
 
   // Key Inputs: Direct PS/2 Hardware Scancodes (with E0 extended flag) + Unicode fallback
-  const heldKeyChars = {};
+  // What the remote machine believes is held down (#58). A key's release can happen where this page
+  // does not see it (the Windows key or Alt+Tab moves the focus away), so everything is let go of
+  // when the session loses the keyboard. Every key is released exactly as it was pressed.
+  const heldKeys = new Map();
+  const keyId = (e) => e.code || e.key;
+  const isKeyHeld = (e) => heldKeys.has(keyId(e));
+
+  function sendKeyEvent(down, { scancode, extended, unicode }) {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    const buf = new ArrayBuffer(6);
+    const dv = new DataView(buf);
+    dv.setUint8(0, 0x04); // KEY_EVENT
+    dv.setUint8(1, down ? 1 : 0);
+    dv.setUint8(2, scancode);
+    dv.setUint8(3, extended);
+    dv.setUint16(4, unicode, false);
+    ws.send(buf);
+  }
+
+  function releaseKeys() {
+    if (!heldKeys.size) return;
+    const held = (...codes) => codes.some((c) => heldKeys.has(c));
+    // Letting go of the Windows key or Alt on its own opens a menu on the remote machine. Ctrl in
+    // between prevents that. Not with Shift: together they can switch the keyboard layout.
+    if (held('MetaLeft', 'MetaRight', 'AltLeft', 'AltRight') && !held('ControlLeft', 'ControlRight', 'ShiftLeft', 'ShiftRight')) {
+      const [scancode, ext] = CODE_TO_SCANCODE.ControlLeft;
+      const ctrl = { scancode, extended: ext ? 1 : 0, unicode: 0 };
+      sendKeyEvent(true, ctrl);
+      sendKeyEvent(false, ctrl);
+    }
+    // Last pressed first, so that letters go before the Ctrl or Shift they were pressed with.
+    [...heldKeys.values()].reverse().forEach((key) => sendKeyEvent(false, key));
+    heldKeys.clear();
+  }
+
   function sendKey(down, e) {
     if (ws.readyState !== WebSocket.OPEN) return;
     if (pane.conn && pane.conn.view_only) return;
+
+    const before = heldKeys.get(keyId(e));
+    if (!down) {
+      // Not held: it was pressed elsewhere, or let go of already.
+      if (before) sendKeyEvent(false, before);
+      heldKeys.delete(keyId(e));
+      return;
+    }
 
     let scancode = 0;
     let extended = 0;
@@ -3886,21 +3928,21 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
 
     let unicode = (e.key && e.key.length === 1) ? e.key.codePointAt(0) : 0;
     if (unicode > 0xffff) unicode = 0;
-    // Release the same character that was pressed (Shift or a dead key may have changed it since).
-    if (e.code) {
-      if (down) heldKeyChars[e.code] = unicode;
-      else if (e.code in heldKeyChars) { unicode = heldKeyChars[e.code]; delete heldKeyChars[e.code]; }
-    }
-
-    const buf = new ArrayBuffer(6);
-    const dv = new DataView(buf);
-    dv.setUint8(0, 0x04); // KEY_EVENT
-    dv.setUint8(1, down ? 1 : 0);
-    dv.setUint8(2, scancode);
-    dv.setUint8(3, extended);
-    dv.setUint16(4, unicode, false);
-    ws.send(buf);
+    const key = { scancode, extended, unicode };
+    // VNC knows keys by their character, and Shift can change that while the key repeats.
+    if (isVnc && before && before.unicode !== unicode) sendKeyEvent(false, before);
+    heldKeys.set(keyId(e), key);
+    sendKeyEvent(true, key);
   }
+
+  const releaseIfHidden = () => { if (document.hidden) releaseKeys(); };
+  canvas.addEventListener('blur', releaseKeys);
+  window.addEventListener('blur', releaseKeys);
+  document.addEventListener('visibilitychange', releaseIfHidden);
+  ws.addEventListener('close', () => {
+    window.removeEventListener('blur', releaseKeys);
+    document.removeEventListener('visibilitychange', releaseIfHidden);
+  });
 
   let lastPasteTimestamp = 0;
   function pushPastedText(text) {
@@ -3947,13 +3989,18 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
   });
 
   canvas.addEventListener('keyup', (e) => {
+    // A key that was sent when it went down is always released, whatever else is held now.
+    if (isKeyHeld(e)) {
+      sendKey(false, e);
+      e.preventDefault();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V' || e.code === 'KeyV')) {
       e.preventDefault();
       e.stopPropagation();
       return;
     }
     if (isFsToolbarKey(e)) return;
-    sendKey(false, e);
     if (e.key !== 'F12' && !(e.ctrlKey && e.shiftKey && e.key === 'I')) {
       e.preventDefault();
     }
@@ -3976,7 +4023,7 @@ function setupGraphicsProtocol(pane, ws, bodyEl) {
   canvas.addEventListener('paste', handleCanvasPaste);
 
   // Phones and tablets (#33): finger gestures, zoom, on-screen keyboard and a key bar.
-  setupTouchInput(pane, ws, bodyEl, { canvas, sendPointer, sendKey });
+  setupTouchInput(pane, ws, bodyEl, { canvas, sendPointer, sendKey, isKeyHeld, releaseKeys });
 
   canvas.focus();
 }
@@ -4182,7 +4229,7 @@ function openSessionToolsMenu(pane, anchor, { bubble = false } = {}) {
 }
 
 /** Touch gestures, zoom, keyboard and key bar for a remote desktop. */
-function setupTouchInput(pane, ws, el, { canvas, sendPointer, sendKey }) {
+function setupTouchInput(pane, ws, el, { canvas, sendPointer, sendKey, isKeyHeld, releaseKeys }) {
   if (!isTouchDevice()) return;
   canvas.style.touchAction = 'none';
   pane.touchMods = { ctrl: false, alt: false, meta: false };
@@ -4425,6 +4472,11 @@ function setupTouchInput(pane, ws, el, { canvas, sendPointer, sendKey }) {
   });
   // A hardware keyboard on a tablet sends real keys; the input event handles typed characters.
   const hardwareKey = (down) => (e) => {
+    if (!down && isKeyHeld(e)) {
+      e.preventDefault();
+      sendKey(false, e);
+      return;
+    }
     if (e.isComposing || e.key === 'Unidentified' || e.key === 'Process') return;
     if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) return;
     if (isFsToolbarKey(e)) return;
@@ -4433,6 +4485,7 @@ function setupTouchInput(pane, ws, el, { canvas, sendPointer, sendKey }) {
   };
   kbInput.addEventListener('keydown', hardwareKey(true));
   kbInput.addEventListener('keyup', hardwareKey(false));
+  kbInput.addEventListener('blur', releaseKeys);
 
   // ---- key bar (not for view-only sessions) ----
   if (!(pane.conn && pane.conn.view_only)) {
