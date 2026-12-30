@@ -19,6 +19,8 @@ It also works as a small VDI: a Home page with each person's desktops and apps a
 
 It is a single Rust program with the web interface built in and an embedded SQLite database.
 
+**In development: Remote Host and Client.** Two programs for Linux and Windows that stream a whole computer fast enough for games and CAD, directly from one computer to the other. They will belong to Remote and also work on their own. There is no release yet: [follow the work here](https://github.com/Woofson/flow).
+
 | Home page | Single apps |
 | :---: | :---: |
 | ![Home page with pinned, desktop, app and terminal tiles](assets/screenshots/home.webp) | ![A single Windows app (Notepad) without the desktop around it](assets/screenshots/single-app.webp) |
