@@ -1,4 +1,4 @@
-# <img src="assets/RemoteIcon-256.png" alt="Remote logo" height="40" style="vertical-align: -6px; margin-right: 8px;" /> Remote
+# <img src="assets/RemoteIcon-256.png" alt="Remote logo" height="64" style="vertical-align: -16px; margin-right: 8px;" /> Remote
 
 <div align="center">
   <img src="assets/screenshots/workspace.webp" alt="Remote with a Windows desktop and a terminal side by side" width="800" />

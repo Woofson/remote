@@ -730,7 +730,7 @@ pub async fn api_oidc_callback(
         <head><title>Remote</title></head>
         <body style="background:#121214;color:#f59e0b;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;">
           <div style="text-align:center;">
-            <img src="{base}/assets/icons/remote-160.webp" alt="Remote" style="height:44px;margin-bottom:12px;vertical-align:middle;" />
+            <img src="{base}/assets/icons/remote-logo-384.webp" alt="Remote" style="height:96px;margin-bottom:12px;vertical-align:middle;" />
             <h2 style="margin:0;font-weight:700;color:#f4f4f5;">Signed in</h2>
             <p style="color:#a1a1aa;margin-top:6px;">Opening Remote…</p>
           </div>

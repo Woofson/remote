@@ -12315,7 +12315,8 @@ async function testWebApps() {
 const BRAND_DEFAULTS = {
   title: 'Hello friend.',
   subtitle: 'Remote is ready when you are.',
-  logo: 'assets/icons/remote-160.webp',
+  logo: 'assets/icons/remote-logo-384.webp',
+  headerLogo: 'assets/icons/remote-160.webp',
 };
 
 function hexToRgb(hex) {
@@ -12376,7 +12377,7 @@ function applyHeaderBranding(b) {
   btn.classList.add(`show-${show}`);
   const text = b.header_name || 'Remote';
   name.textContent = text;
-  img.src = b.header_logo_url || BRAND_DEFAULTS.logo;
+  img.src = b.header_logo_url || BRAND_DEFAULTS.headerLogo;
   img.alt = text;
   btn.setAttribute('aria-label', `${text}: about Remote`);
 }
@@ -12511,7 +12512,7 @@ function brandReset(what) {
 
 /** What the header picture will look like, at its real size. */
 function brandHeaderPreview(d) {
-  let src = BRAND_DEFAULTS.logo;
+  let src = BRAND_DEFAULTS.headerLogo;
   if (d.header_picture === 'login' && d.logo) src = brandFileUrl(d.logo);
   if (d.header_picture === 'own') {
     if (!d.header_logo) return '<span class="pw-hint">No picture uploaded yet</span>';
